@@ -39,12 +39,18 @@ export default function LoginPage() {
     setError("");
     setPending(true);
 
-    // Goes through the auth contract; the demo is replaced by the API in one place (authProvider).
+    // POST /api/auth/login (through useAuthSession → authApi).
     const result = await signIn({ email, password, rememberDevice });
 
     if (!result.ok) {
       setError(result.error);
       setPending(false);
+      return;
+    }
+
+    // Password correct, MFA is on: the 6-digit code is asked on the next page.
+    if (result.mfaRequired) {
+      router.push(`/mfa-challenge?next=${encodeURIComponent(getNextPath())}`);
       return;
     }
 

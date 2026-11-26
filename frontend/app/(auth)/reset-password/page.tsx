@@ -1,20 +1,51 @@
-
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Eye, EyeOff } from "lucide-react";
 import { AuthCard } from "@/components/auth/AuthCard";
 import { authPrimaryButtonClassName } from "@/components/auth/authStyles";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
+import { useResetPasswordMutation } from "@/redux/services/authApi";
 
 export default function ResetPasswordPage() {
+  const router = useRouter();
+  // The emailed link looks like /reset-password?token=...
+  const token = useSearchParams().get("token") ?? "";
+  const [resetPassword, { isLoading }] = useResetPasswordMutation();
+
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
 
-  const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    // Backend integration will be added later.
+    if (isLoading) return;
+
+    setMessage("");
+    setError("");
+
+    if (!token) {
+      setError("This reset link is invalid. Please request a new one.");
+      return;
+    }
+
+    if (password !== confirmPassword) {
+      setError("The two passwords do not match.");
+      return;
+    }
+
+    try {
+      // POST /api/auth/reset-password — also signs the account out on every device.
+      const result = await resetPassword({ token, password }).unwrap();
+      setMessage(result.message);
+      setTimeout(() => router.replace("/signin"), 2000);
+    } catch (apiError) {
+      setError(getApiErrorMessage(apiError));
+    }
   };
 
   return (
@@ -118,10 +149,23 @@ export default function ResetPasswordPage() {
 
             <button
               type="submit"
+              disabled={isLoading || Boolean(message)}
               className={`${authPrimaryButtonClassName} sm:w-[193px]`}
             >
-              Reset password
+              {isLoading ? "Saving..." : "Reset password"}
             </button>
+
+            {message && (
+              <p role="status" className="text-[12px] text-[#637167]">
+                {message}
+              </p>
+            )}
+
+            {error && (
+              <p role="alert" className="text-[12px] text-red-600">
+                {error}
+              </p>
+            )}
           </form>
 
            </div>

@@ -4,8 +4,7 @@ import type { Permission } from "@/data/auth/permissions";
 /*
  * Authentication contract (Module 1).
  * Every screen talks to auth only through this shape (via useAuthSession()).
- * Today it is backed by the demo session in data/auth/auth.ts; when the
- * NestJS API is ready, only `authProvider` there changes — screens stay the same.
+ * It is backed by the NestJS API (redux/services/authApi.ts) and the Redux auth slice.
  */
 
 export type SignInInput = {
@@ -13,6 +12,11 @@ export type SignInInput = {
   password: string;
   /** Keep the session after the browser closes (30 days) instead of ending it (8 hours). */
   rememberDevice: boolean;
+};
+
+/** Simple { message } answer the API sends for actions like forgot password. */
+export type MessageResponse = {
+  message: string;
 };
 
 /** The actions a backend must provide. */
@@ -25,7 +29,7 @@ export type AuthProvider = {
 
 /** What useAuthSession() returns to every screen. */
 export type AuthContextValue = AuthProvider & {
-  /** "loading" until the browser has read the session, then "signed-in" or "signed-out". */
+  /** "loading" until the API has answered the first refresh, then "signed-in" or "signed-out". */
   status: AuthStatus;
   /** The signed-in staff member, or null. */
   session: AuthSession | null;

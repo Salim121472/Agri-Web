@@ -1,26 +1,61 @@
-
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
 import { AuthCard } from "@/components/auth/AuthCard";
 import { authInputClassName, authPrimaryButtonClassName } from "@/components/auth/authStyles";
+import { getSafeRedirect } from "@/data/auth/auth";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
+import { useAppSelector } from "@/redux/hooks";
+import { useLoginMfaMutation } from "@/redux/services/authApi";
 
 export default function MFAChallengePage() {
+  const router = useRouter();
+  // Saved by the sign-in page when the password was correct (valid for 5 minutes).
+  const mfaToken = useAppSelector((state) => state.auth.mfaToken);
+  const status = useAppSelector((state) => state.auth.status);
+  const [loginMfa, { isLoading }] = useLoginMfaMutation();
+
   const [useRecoveryCode, setUseRecoveryCode] = useState(false);
   const [code, setCode] = useState("");
   const [message, setMessage] = useState("");
 
-  const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
+  const nextPath = () =>
+    getSafeRedirect(new URLSearchParams(window.location.search).get("next"));
+
+  // No password step done (page opened directly or reloaded): start at sign-in again.
+  useEffect(() => {
+    if (status === "signed-in") router.replace(nextPath());
+    else if (!mfaToken && status === "signed-out") router.replace("/signin");
+  }, [mfaToken, status, router]);
+
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (isLoading) return;
 
     if (!useRecoveryCode && code.length !== 6) {
       setMessage("Please enter a valid 6-digit authentication code.");
       return;
     }
 
-    setMessage(
-      "Code verification will be available after backend integration."
-    );
+    if (!mfaToken) {
+      setMessage("Your sign-in has expired. Please sign in again.");
+      return;
+    }
+
+    setMessage("");
+
+    try {
+      // POST /api/auth/login/mfa — on success authApi saves the session in Redux.
+      await loginMfa(
+        useRecoveryCode
+          ? { mfaToken, recoveryCode: code.trim() }
+          : { mfaToken, code }
+      ).unwrap();
+      router.replace(nextPath());
+    } catch (error) {
+      setMessage(getApiErrorMessage(error));
+    }
   };
 
   const toggleRecoveryCode = () => {
@@ -87,9 +122,10 @@ export default function MFAChallengePage() {
 
           <button
             type="submit"
+            disabled={isLoading}
             className={`${authPrimaryButtonClassName} mt-7 sm:w-[210px]`}
           >
-            Verify and continue
+            {isLoading ? "Verifying..." : "Verify and continue"}
           </button>
 
           {message && (

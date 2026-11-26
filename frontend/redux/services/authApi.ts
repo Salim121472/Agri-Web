@@ -1,5 +1,19 @@
-import { createApi, fetchBaseQuery } from "@reduxjs/toolkit/query/react";
+import {
+  createApi,
+  fetchBaseQuery,
+  type BaseQueryApi,
+  type BaseQueryFn,
+  type FetchArgs,
+  type FetchBaseQueryError,
+} from "@reduxjs/toolkit/query/react";
+
 import type { AuthSession } from "@/data/auth/auth";
+import type { MessageResponse } from "@/types/auth";
+import {
+  clearCredentials,
+  setCredentials,
+  setMfaToken,
+} from "@/redux/features/auth/authSlice";
 
 type LoginRequest = {
   email: string;
@@ -7,22 +21,21 @@ type LoginRequest = {
   rememberDevice: boolean;
 };
 
-type LoginResponse =
-  | {
-      mfaRequired: false;
-      accessToken: string;
-      accessTokenExpiresAt: string;
-      session: AuthSession;
-    }
-  | {
-      mfaRequired: true;
-      mfaToken: string;
-    };
-
-type RefreshResponse = {
+type SessionResponse = {
   accessToken: string;
   accessTokenExpiresAt: string;
   session: AuthSession;
+};
+
+type LoginResponse =
+  | ({ mfaRequired: false } & SessionResponse)
+  | { mfaRequired: true; mfaToken: string };
+
+/** Second sign-in step: send `code` (6 digits) or `recoveryCode`. */
+type LoginMfaRequest = {
+  mfaToken: string;
+  code?: string;
+  recoveryCode?: string;
 };
 
 type SetupStatusResponse = {
@@ -38,40 +51,155 @@ type RegisterOwnerRequest = {
   password: string;
 };
 
-type MessageResponse = {
-  message: string;
+/** Only the part of the Redux state this file reads (avoids importing the store here). */
+type StateWithToken = { auth: { accessToken: string | null } };
+
+/*
+ * 1. rawBaseQuery: every request goes to NEXT_PUBLIC_API_URL, sends cookies
+ *    (the refresh cookie) and adds "Authorization: Bearer <accessToken>".
+ */
+const rawBaseQuery = fetchBaseQuery({
+  baseUrl: process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api",
+  credentials: "include",
+  prepareHeaders: (headers, { getState }) => {
+    const token = (getState() as StateWithToken).auth.accessToken;
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+    return headers;
+  },
+});
+
+type RawResult = Awaited<ReturnType<typeof rawBaseQuery>>;
+
+/*
+ * 2. refreshSession: asks POST /auth/refresh for a new access token.
+ *    Only one refresh runs at a time: if two requests need it together,
+ *    both wait for the same answer (the backend rotates the cookie each time).
+ *    Success → save the new token in Redux. Failure → signed out.
+ */
+let refreshRequest: Promise<RawResult> | null = null;
+
+function refreshSession(api: BaseQueryApi, extraOptions: object) {
+  if (!refreshRequest) {
+    refreshRequest = Promise.resolve(
+      rawBaseQuery({ url: "/auth/refresh", method: "POST" }, api, extraOptions)
+    )
+      .then((result) => {
+        if (result.data) {
+          api.dispatch(setCredentials(result.data as SessionResponse));
+        } else {
+          api.dispatch(clearCredentials());
+        }
+        return result;
+      })
+      .finally(() => {
+        refreshRequest = null;
+      });
+  }
+
+  return refreshRequest;
+}
+
+/*
+ * 3. baseQueryWithReauth: if a signed-in request gets 401 (access token expired),
+ *    refresh once and repeat the request with the new token.
+ */
+const baseQueryWithReauth: BaseQueryFn<
+  string | FetchArgs,
+  unknown,
+  FetchBaseQueryError
+> = async (args, api, extraOptions) => {
+  let result = await rawBaseQuery(args, api, extraOptions);
+  const hadToken = Boolean((api.getState() as StateWithToken).auth.accessToken);
+
+  if (result.error?.status === 401 && hadToken) {
+    const refreshed = await refreshSession(api, extraOptions);
+    if (refreshed.data) result = await rawBaseQuery(args, api, extraOptions);
+  }
+
+  return result;
 };
 
 export const authApi = createApi({
   reducerPath: "authApi",
-
-  baseQuery: fetchBaseQuery({
-    baseUrl:
-      process.env.NEXT_PUBLIC_API_URL ||
-      "http://localhost:4000/api",
-    credentials: "include",
-  }),
+  baseQuery: baseQueryWithReauth,
 
   endpoints: (builder) => ({
+    // POST /auth/login — correct password: session + refresh cookie, or "MFA code needed".
     login: builder.mutation<LoginResponse, LoginRequest>({
       query: (credentials) => ({
         url: "/auth/login",
         method: "POST",
         body: credentials,
       }),
+      async onQueryStarted(_arg, { dispatch, queryFulfilled }) {
+        try {
+          const { data } = await queryFulfilled;
+          if (data.mfaRequired) dispatch(setMfaToken(data.mfaToken));
+          else dispatch(setCredentials(data));
+        } catch {
+          // The sign-in page shows the error message.
+        }
+      },
     }),
 
-    refresh: builder.mutation<RefreshResponse, void>({
-      query: () => ({
-        url: "/auth/refresh",
+    // POST /auth/login/mfa — second step with the 6-digit code or a recovery code.
+    loginMfa: builder.mutation<SessionResponse, LoginMfaRequest>({
+      query: (body) => ({
+        url: "/auth/login/mfa",
         method: "POST",
+        body,
       }),
+      async onQueryStarted(_arg, { dispatch, queryFulfilled }) {
+        try {
+          const { data } = await queryFulfilled;
+          dispatch(setCredentials(data));
+        } catch {
+          // The MFA page shows the error message.
+        }
+      },
     }),
 
-    logout: builder.mutation<{ message: string }, void>({
+    // POST /auth/refresh — new access token from the refresh cookie (see refreshSession above).
+    refresh: builder.mutation<SessionResponse, void>({
+      queryFn: async (_arg, api, extraOptions) => {
+        const result = await refreshSession(api, extraOptions);
+        return result.error
+          ? { error: result.error }
+          : { data: result.data as SessionResponse };
+      },
+    }),
+
+    // POST /auth/logout — ends this device's session and removes the refresh cookie.
+    logout: builder.mutation<MessageResponse, void>({
       query: () => ({
         url: "/auth/logout",
         method: "POST",
+      }),
+      async onQueryStarted(_arg, { dispatch, queryFulfilled }) {
+        try {
+          await queryFulfilled;
+          dispatch(clearCredentials());
+        } catch {
+          // Stay signed in so the user can try again.
+        }
+      },
+    }),
+
+    // POST /auth/forgot-password — always the same answer, whether or not the email exists.
+    forgotPassword: builder.mutation<MessageResponse, { email: string }>({
+      query: (body) => ({
+        url: "/auth/forgot-password",
+        method: "POST",
+        body,
+      }),
+    }),
+
+    // POST /auth/reset-password — token from the emailed link + the new password.
+    resetPassword: builder.mutation<MessageResponse, { token: string; password: string }>({
+      query: (body) => ({
+        url: "/auth/reset-password",
+        method: "POST",
+        body,
       }),
     }),
 
@@ -111,8 +239,11 @@ export const authApi = createApi({
 
 export const {
   useLoginMutation,
+  useLoginMfaMutation,
   useRefreshMutation,
   useLogoutMutation,
+  useForgotPasswordMutation,
+  useResetPasswordMutation,
   useSetupStatusQuery,
   useRegisterOwnerMutation,
   useVerifyEmailMutation,
