@@ -1,0 +1,49 @@
+import { Module } from '@nestjs/common';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { APP_GUARD } from '@nestjs/core';
+import { JwtModule } from '@nestjs/jwt';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+
+import { AppController } from './app.controller';
+import { AuthModule } from './auth/auth.module';
+import { AccessTokenGuard } from './common/guards/access-token.guard';
+import { RolesGuard } from './common/guards/roles.guard';
+import { validateEnv } from './config/env.validation';
+import { MailModule } from './mail/mail.module';
+import { PrismaModule } from './prisma/prisma.module';
+import { SecurityEventsModule } from './security-events/security-events.module';
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }),
+
+    // Default rate limit for every route: 120 requests per minute per IP.
+    // Sign-in, password and MFA routes use stricter limits (see auth.constants.ts).
+    ThrottlerModule.forRoot([{ name: 'default', ttl: 60_000, limit: 120 }]),
+
+    JwtModule.registerAsync({
+      global: true,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        secret: config.getOrThrow<string>('JWT_ACCESS_SECRET'),
+        signOptions: { issuer: 'agribusiness-api' },
+        verifyOptions: { issuer: 'agribusiness-api' },
+      }),
+    }),
+
+    PrismaModule,
+    MailModule,
+    SecurityEventsModule,
+
+    // Module 1
+    AuthModule,
+  ],
+  controllers: [AppController],
+  providers: [
+    // Global guards run in this order on every request:
+    { provide: APP_GUARD, useClass: ThrottlerGuard }, // 1. rate limit
+    { provide: APP_GUARD, useClass: AccessTokenGuard }, // 2. signed in? (skipped for @Public routes)
+    { provide: APP_GUARD, useClass: RolesGuard }, // 3. allowed role? (only for @Roles routes)
+  ],
+})
+export class AppModule {}

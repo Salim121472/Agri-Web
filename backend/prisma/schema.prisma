@@ -1,0 +1,172 @@
+// Agribusiness database schema.
+// Each module adds its own models. Module 1 (Authentication & Security) is below.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─── Module 1 & 2: users and roles ───────────────────────────────────────────
+
+enum Role {
+  OWNER
+  MANAGER
+  CASHIER
+  INVENTORY_STAFF
+  ACCOUNTANT
+}
+
+enum UserStatus {
+  ACTIVE
+  DISABLED
+}
+
+model User {
+  id                String     @id @default(uuid())
+  name              String
+  /// Always saved in lowercase.
+  email             String     @unique
+  phone             String?
+  /// Argon2id hash. The plain password is never stored.
+  /// Empty (null) for invited staff until they accept the invitation and choose a password.
+  passwordHash      String?
+  role              Role
+  status            UserStatus @default(ACTIVE)
+  emailVerifiedAt   DateTime?
+  passwordChangedAt DateTime?
+  lastLoginAt       DateTime?
+
+  /// Account protection: failed sign-ins in a row, and the time the account is locked until.
+  failedLoginCount Int       @default(0)
+  lockedUntil      DateTime?
+
+  /// MFA (authenticator app). Secrets are stored encrypted.
+  mfaEnabled       Boolean @default(false)
+  mfaSecret        String?
+  mfaPendingSecret String?
+  /// Last 30-second time step used, so the same code cannot be used twice.
+  mfaLastUsedStep  Int?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  sessions       Session[]
+  authTokens     AuthToken[]
+  recoveryCodes  MfaRecoveryCode[]
+  securityEvents SecurityEvent[]
+}
+
+// ─── Module 1: sessions, one-time tokens, MFA recovery codes ─────────────────
+
+/// One signed-in device. The refresh token itself is never stored, only its SHA-256 hash.
+model Session {
+  id                       String    @id @default(uuid())
+  userId                   String
+  user                     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshTokenHash         String
+  /// Previous token, accepted for a few seconds after rotation (two tabs refreshing at once).
+  previousRefreshTokenHash String?
+  rotatedAt                DateTime?
+  rememberDevice           Boolean   @default(false)
+  userAgent                String?
+  ipAddress                String?
+  createdAt                DateTime  @default(now())
+  lastUsedAt               DateTime  @default(now())
+  expiresAt                DateTime
+  revokedAt                DateTime?
+  revokedReason            String?
+
+  @@index([userId])
+}
+
+enum AuthTokenType {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+  INVITATION
+}
+
+/// Single-use links sent by email (verify email, reset password, staff invitation). Only the hash is stored.
+model AuthToken {
+  id        String        @id @default(uuid())
+  userId    String
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      AuthTokenType
+  tokenHash String        @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime      @default(now())
+
+  @@index([userId, type])
+}
+
+model MfaRecoveryCode {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  codeHash  String
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+// ─── Module 1: security event log ────────────────────────────────────────────
+
+enum SecurityEventType {
+  OWNER_REGISTERED
+  EMAIL_VERIFIED
+  LOGIN_SUCCESS
+  LOGIN_FAILED
+  LOGIN_BLOCKED
+  ACCOUNT_LOCKED
+  MFA_CHALLENGE_FAILED
+  LOGOUT
+  REFRESH_TOKEN_REUSED
+  PASSWORD_RESET_REQUESTED
+  PASSWORD_RESET
+  PASSWORD_CHANGED
+  MFA_ENABLED
+  MFA_DISABLED
+  MFA_RECOVERY_CODE_USED
+  MFA_RECOVERY_CODES_REGENERATED
+  SESSION_REVOKED
+  ALL_SESSIONS_REVOKED
+
+  // Module 2: staff accounts
+  STAFF_INVITED
+  INVITATION_ACCEPTED
+  STAFF_UPDATED
+  ROLE_CHANGED
+  STAFF_DISABLED
+  STAFF_ENABLED
+}
+
+model SecurityEvent {
+  id        String            @id @default(uuid())
+  type      SecurityEventType
+  userId    String?
+  user      User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
+  /// Email typed at sign-in (kept even when no account matches).
+  email     String?
+  ipAddress String?
+  userAgent String?
+  details   Json?
+  createdAt DateTime          @default(now())
+
+  @@index([userId, createdAt])
+  @@index([type, createdAt])
+}
+
+// ─── Module 24 (started here): business profile ──────────────────────────────
+
+/// Single row (id = 1). Module 24 adds the remaining business settings.
+model BusinessSetting {
+  id        Int      @id @default(1)
+  shopName  String
+  updatedAt DateTime @updatedAt
+}

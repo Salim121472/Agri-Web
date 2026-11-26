@@ -1,0 +1,34 @@
+# Dependencies
+node_modules/
+
+# Next.js
+frontend/.next/
+frontend/out/
+
+# NestJS build files
+backend/dist/
+backend/coverage/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+frontend/.env*
+backend/.env*
+
+# Git backups
+frontend/.git-backup/
+backend/.git-backup/
+frontend/.git-old/
+backend/.git-old/
+
+# Build files
+*.tsbuildinfo
+
+# Logs
+*.log
+
+# Editor and OS
+.vscode/
+.DS_Store
+Thumbs.db

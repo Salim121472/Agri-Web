@@ -1,0 +1,16 @@
+# Optional: starts PostgreSQL in Docker. Skip this if PostgreSQL is already installed on your computer.
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: agribusiness
+    ports:
+      - '5432:5432'
+    volumes:
+      - agribusiness-db:/var/lib/postgresql/data
+
+volumes:
+  agribusiness-db:

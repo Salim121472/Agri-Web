@@ -1,0 +1,14 @@
+import { Module } from '@nestjs/common';
+
+import { AuthModule } from '../auth/auth.module';
+import { InvitationsController } from './invitations.controller';
+import { UsersController } from './users.controller';
+import { UsersService } from './users.service';
+
+/** Module 2 — Users, Roles & Permissions. Uses AuthModule for tokens and sessions. */
+@Module({
+  imports: [AuthModule],
+  controllers: [UsersController, InvitationsController],
+  providers: [UsersService],
+})
+export class UsersModule {}
