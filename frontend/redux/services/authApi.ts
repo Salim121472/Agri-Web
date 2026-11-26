@@ -8,7 +8,11 @@ import {
 } from "@reduxjs/toolkit/query/react";
 
 import type { AuthSession } from "@/data/auth/auth";
-import type { MessageResponse } from "@/types/auth";
+import type {
+  MessageResponse,
+  MfaSetupResponse,
+  RecoveryCodesResponse,
+} from "@/types/auth";
 import {
   clearCredentials,
   setCredentials,
@@ -203,6 +207,43 @@ export const authApi = createApi({
       }),
     }),
 
+    // ─── MFA (signed-in user, needs the access token) ──────────────────────
+
+    // POST /auth/mfa/setup — step 1: new secret + otpauthUrl for the QR code.
+    startMfaSetup: builder.mutation<MfaSetupResponse, void>({
+      query: () => ({
+        url: "/auth/mfa/setup",
+        method: "POST",
+      }),
+    }),
+
+    // POST /auth/mfa/enable — step 2: first 6-digit code turns MFA on, returns recovery codes.
+    enableMfa: builder.mutation<RecoveryCodesResponse, { code: string }>({
+      query: (body) => ({
+        url: "/auth/mfa/enable",
+        method: "POST",
+        body,
+      }),
+    }),
+
+    // POST /auth/mfa/disable — needs the password and a current 6-digit code.
+    disableMfa: builder.mutation<MessageResponse, { password: string; code: string }>({
+      query: (body) => ({
+        url: "/auth/mfa/disable",
+        method: "POST",
+        body,
+      }),
+    }),
+
+    // POST /auth/mfa/recovery-codes — new set of recovery codes; the old ones stop working.
+    regenerateRecoveryCodes: builder.mutation<RecoveryCodesResponse, { code: string }>({
+      query: (body) => ({
+        url: "/auth/mfa/recovery-codes",
+        method: "POST",
+        body,
+      }),
+    }),
+
     // GET /auth/setup-status — does the shop already have its owner account?
     setupStatus: builder.query<SetupStatusResponse, void>({
       query: () => "/auth/setup-status",
@@ -244,6 +285,10 @@ export const {
   useLogoutMutation,
   useForgotPasswordMutation,
   useResetPasswordMutation,
+  useStartMfaSetupMutation,
+  useEnableMfaMutation,
+  useDisableMfaMutation,
+  useRegenerateRecoveryCodesMutation,
   useSetupStatusQuery,
   useRegisterOwnerMutation,
   useVerifyEmailMutation,

@@ -19,6 +19,17 @@ export type MessageResponse = {
   message: string;
 };
 
+/** POST /auth/mfa/setup — secret for the authenticator app; otpauthUrl is shown as a QR code. */
+export type MfaSetupResponse = {
+  secret: string;
+  otpauthUrl: string;
+};
+
+/** POST /auth/mfa/enable and /auth/mfa/recovery-codes — shown to the user only once. */
+export type RecoveryCodesResponse = {
+  recoveryCodes: string[];
+};
+
 /** The actions a backend must provide. */
 export type AuthProvider = {
   /** Checks the credentials and starts a session. Never reveals whether the email exists. */
