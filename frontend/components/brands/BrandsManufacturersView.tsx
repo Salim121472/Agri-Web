@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useState, type FormEvent } from "react";
 
 import {
-  saveBrands,
   getBrandManufacturer,
   getManufacturerBrands,
   countProductsBy,
@@ -16,6 +15,15 @@ import { saveProducts } from "@/data/products/products";
 import { useBrands } from "@/hooks/useBrands";
 import { useProducts } from "@/hooks/useProducts";
 import { useAuthSession } from "@/hooks/useAuthSession";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
+import {
+  useCreateBrandMutation,
+  useCreateManufacturerMutation,
+  useSetBrandStatusMutation,
+  useSetManufacturerStatusMutation,
+  useUpdateBrandMutation,
+  useUpdateManufacturerMutation,
+} from "@/redux/services/brandsApi";
 
 const inputClass =
   "h-10 w-full rounded-lg border border-[#DCE4DC] bg-white px-3 text-[12px] outline-none focus:border-[#1E5A3B]";
@@ -46,6 +54,16 @@ export default function BrandsManufacturersView() {
   const { can } = useAuthSession();
   const canManage = can("products.manage");
 
+  // POST / PATCH /api/brands and /api/manufacturers.
+  const [createBrand, { isLoading: creatingBrand }] = useCreateBrandMutation();
+  const [updateBrand, { isLoading: updatingBrand }] = useUpdateBrandMutation();
+  const [setBrandStatus] = useSetBrandStatusMutation();
+  const [createManufacturer, { isLoading: creatingManufacturer }] = useCreateManufacturerMutation();
+  const [updateManufacturer, { isLoading: updatingManufacturer }] = useUpdateManufacturerMutation();
+  const [setManufacturerStatus] = useSetManufacturerStatusMutation();
+  const savingBrand = creatingBrand || updatingBrand;
+  const savingManufacturer = creatingManufacturer || updatingManufacturer;
+
   // null = form closed. id null = adding, id set = editing.
   const [brandForm, setBrandForm] = useState<BrandForm | null>(null);
   const [manufacturerForm, setManufacturerForm] =
@@ -53,9 +71,9 @@ export default function BrandsManufacturersView() {
   const [brandError, setBrandError] = useState("");
   const [manufacturerError, setManufacturerError] = useState("");
 
-  function handleSaveBrand(event: FormEvent<HTMLFormElement>) {
+  async function handleSaveBrand(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!brandForm) return;
+    if (!brandForm || savingBrand) return;
 
     const name = brandForm.name.trim();
     const previous = brands.find((item) => item.id === brandForm.id);
@@ -77,19 +95,15 @@ export default function BrandsManufacturersView() {
       return;
     }
 
-    const saved: Brand = {
-      id: brandForm.id ?? crypto.randomUUID(),
-      name,
-      manufacturerId: owner?.id ?? null,
-      status: previous?.status ?? "Active",
-    };
-
-    saveBrands({
-      manufacturers,
-      brands: previous
-        ? brands.map((item) => (item.id === saved.id ? saved : item))
-        : [...brands, saved],
-    });
+    // POST /api/brands (new) or PATCH /api/brands/:id (edit).
+    const input = { name, manufacturerId: owner?.id ?? null };
+    try {
+      if (previous) await updateBrand({ id: previous.id, ...input }).unwrap();
+      else await createBrand(input).unwrap();
+    } catch (apiError) {
+      setBrandError(getApiErrorMessage(apiError));
+      return;
+    }
 
     // Keep linked products consistent: new brand name and the brand owner's name.
     if (previous) {
@@ -110,9 +124,9 @@ export default function BrandsManufacturersView() {
     setBrandError("");
   }
 
-  function handleSaveManufacturer(event: FormEvent<HTMLFormElement>) {
+  async function handleSaveManufacturer(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!manufacturerForm) return;
+    if (!manufacturerForm || savingManufacturer) return;
 
     const name = manufacturerForm.name.trim();
     const country = manufacturerForm.country.trim();
@@ -140,21 +154,15 @@ export default function BrandsManufacturersView() {
       return;
     }
 
-    const saved: Manufacturer = {
-      id: manufacturerForm.id ?? crypto.randomUUID(),
-      name,
-      country,
-      phone: manufacturerForm.phone.trim() || undefined,
-      email: email || undefined,
-      status: previous?.status ?? "Active",
-    };
-
-    saveBrands({
-      brands,
-      manufacturers: previous
-        ? manufacturers.map((item) => (item.id === saved.id ? saved : item))
-        : [...manufacturers, saved],
-    });
+    // POST /api/manufacturers (new) or PATCH /api/manufacturers/:id (edit).
+    const input = { name, country, phone: manufacturerForm.phone.trim(), email };
+    try {
+      if (previous) await updateManufacturer({ id: previous.id, ...input }).unwrap();
+      else await createManufacturer(input).unwrap();
+    } catch (apiError) {
+      setManufacturerError(getApiErrorMessage(apiError));
+      return;
+    }
 
     // A renamed manufacturer is renamed on its products too.
     if (previous && previous.name !== name) {
@@ -171,26 +179,30 @@ export default function BrandsManufacturersView() {
     setManufacturerError("");
   }
 
-  function toggleBrand(brand: Brand) {
-    saveBrands({
-      manufacturers,
-      brands: brands.map((item) =>
-        item.id === brand.id
-          ? { ...item, status: item.status === "Active" ? "Inactive" : "Active" }
-          : item
-      ),
-    });
+  /** Activate / Deactivate → PATCH /api/brands/:id/status. */
+  async function toggleBrand(brand: Brand) {
+    setBrandError("");
+    try {
+      await setBrandStatus({
+        id: brand.id,
+        status: brand.status === "Active" ? "Inactive" : "Active",
+      }).unwrap();
+    } catch (apiError) {
+      setBrandError(getApiErrorMessage(apiError));
+    }
   }
 
-  function toggleManufacturer(manufacturer: Manufacturer) {
-    saveBrands({
-      brands,
-      manufacturers: manufacturers.map((item) =>
-        item.id === manufacturer.id
-          ? { ...item, status: item.status === "Active" ? "Inactive" : "Active" }
-          : item
-      ),
-    });
+  /** Activate / Deactivate → PATCH /api/manufacturers/:id/status. */
+  async function toggleManufacturer(manufacturer: Manufacturer) {
+    setManufacturerError("");
+    try {
+      await setManufacturerStatus({
+        id: manufacturer.id,
+        status: manufacturer.status === "Active" ? "Inactive" : "Active",
+      }).unwrap();
+    } catch (apiError) {
+      setManufacturerError(getApiErrorMessage(apiError));
+    }
   }
 
   return (
@@ -296,6 +308,7 @@ export default function BrandsManufacturersView() {
               <div className="mt-4 flex gap-2">
                 <button
                   type="submit"
+                  disabled={savingBrand}
                   className="rounded-lg bg-[#1E5A3B] px-4 py-2 text-xs font-semibold text-white"
                 >
                   Save brand
@@ -457,6 +470,7 @@ export default function BrandsManufacturersView() {
               <div className="mt-4 flex gap-2">
                 <button
                   type="submit"
+                  disabled={savingManufacturer}
                   className="rounded-lg bg-[#1E5A3B] px-4 py-2 text-xs font-semibold text-white"
                 >
                   Save manufacturer

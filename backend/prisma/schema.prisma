@@ -193,6 +193,43 @@ model Category {
   @@index([parentId, sortOrder])
 }
 
+// ─── Module 4: brands & manufacturers ────────────────────────────────────────
+
+enum RecordStatus {
+  ACTIVE
+  INACTIVE
+}
+
+/// A company that makes products. One manufacturer can own several brands. Never deleted: deactivate instead.
+model Manufacturer {
+  id        String       @id @default(uuid())
+  /// Unique (also checked case-insensitively by the API).
+  name      String       @unique
+  country   String
+  phone     String?
+  email     String?
+  status    RecordStatus @default(ACTIVE)
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  brands Brand[]
+}
+
+/// A product brand, kept separate from its manufacturer. Never deleted: deactivate instead.
+model Brand {
+  id             String        @id @default(uuid())
+  /// Unique (also checked case-insensitively by the API).
+  name           String        @unique
+  /// The company that owns the brand. Empty when not known yet.
+  manufacturerId String?
+  manufacturer   Manufacturer? @relation(fields: [manufacturerId], references: [id], onDelete: Restrict)
+  status         RecordStatus  @default(ACTIVE)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  @@index([manufacturerId])
+}
+
 // ─── Module 24 (started here): business profile ──────────────────────────────
 
 /// Single row (id = 1). Module 24 adds the remaining business settings.
