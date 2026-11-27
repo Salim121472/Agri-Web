@@ -21,7 +21,7 @@ import {
 import { getPublicStockLabel, getWhatsAppLink } from "@/data/settings/businessSettings";
 import { useBusinessSettings } from "@/hooks/useBusinessSettings";
 import { isCategoryNamePublic } from "@/data/categories/categories";
-import { useStorefrontProducts } from "@/hooks/useProducts";
+import { useProductsLoading, useStorefrontProducts } from "@/hooks/useProducts";
 import { useCategories } from "@/hooks/useCategories";
 
 type Props = {
@@ -42,6 +42,11 @@ export default function ProductDetailView({
       item.id === productId &&
       isCategoryNamePublic(item.category, categories)
   );
+
+  const productsLoading = useProductsLoading();
+
+  // Wait for the catalog before deciding the product does not exist.
+  if (!product && productsLoading) return null;
 
   // Hidden, unverified or unknown products are not shown on the website.
   if (!product) {

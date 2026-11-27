@@ -18,12 +18,7 @@ import { useBusinessSettings } from "@/hooks/useBusinessSettings";
 import { getWhatsAppLink } from "@/data/settings/businessSettings";
 import { saleStore } from "@/data/sales/sales";
 import { getBatchRows, todayISO } from "@/data/inventory/ledger";
-import {
-  fallbackFeaturedIds,
-  fallbackPopularIds,
-  fallbackNewArrivalIds,
-  type StorefrontProduct,
-} from "@/data/storefront/storefront";
+import type { StorefrontProduct } from "@/data/storefront/storefront";
 
 const sectionClass = "mx-auto max-w-[1280px] px-4 sm:px-7";
 
@@ -131,10 +126,12 @@ function useSectionProductIds(kind: SectionKind) {
   const sales = useLocalStore(saleStore);
   const inventory = useInventory();
   const storefrontProducts = useStorefrontProducts();
+  // Used only before anything is flagged / sold / received: the first catalog products.
+  const fallbackIds = storefrontProducts.map((product) => product.id);
 
   if (kind === "featured") {
     const flagged = storefrontProducts.filter((product) => product.isFeatured).map((product) => product.id);
-    return flagged.length > 0 ? flagged.slice(0, 8) : fallbackFeaturedIds;
+    return flagged.length > 0 ? flagged.slice(0, 8) : fallbackIds.slice(0, 3);
   }
 
   if (kind === "popular") {
@@ -149,7 +146,7 @@ function useSectionProductIds(kind: SectionKind) {
 
     const ranked = [...units.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
     // Best sellers first, topped up with the shop's default picks.
-    return [...new Set([...ranked, ...fallbackPopularIds])].slice(0, 4);
+    return [...new Set([...ranked, ...fallbackIds])].slice(0, 4);
   }
 
   const recent = getBatchRows(inventory)
@@ -157,7 +154,7 @@ function useSectionProductIds(kind: SectionKind) {
     .sort((a, b) => b.receivedDate.localeCompare(a.receivedDate))
     .map((row) => row.productId);
   const unique = [...new Set(recent)];
-  return unique.length > 0 ? unique.slice(0, 4) : fallbackNewArrivalIds;
+  return unique.length > 0 ? unique.slice(0, 4) : fallbackIds.slice(0, 4);
 }
 
 export function ProductSection({ title, kind }: { title: string; kind: SectionKind }) {

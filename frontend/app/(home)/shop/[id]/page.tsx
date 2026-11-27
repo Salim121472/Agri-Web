@@ -15,7 +15,7 @@ export async function generateMetadata({
   params,
 }: Props): Promise<Metadata> {
   const { id } = await params;
-  const product = getStorefrontProduct(id);
+  const product = await getStorefrontProduct(id);
 
   if (!product) {
     return {
@@ -36,8 +36,8 @@ export default async function ProductDetailPage({
 }: Props) {
   const { id } = await params;
 
-  // Products are read from the shared product data in the browser,
-  // so newly added or edited products open correctly.
+  // Product details are loaded in the browser from GET /api/public/products
+  // (or /api/products for signed-in staff), together with the live stock.
   return (
     <ClientOnly>
       <ProductDetailView productId={id} />

@@ -11,7 +11,6 @@ import {
   type Manufacturer,
   type RecordStatus,
 } from "@/data/brands/brands";
-import { saveProducts } from "@/data/products/products";
 import { useBrands } from "@/hooks/useBrands";
 import { useProducts } from "@/hooks/useProducts";
 import { useAuthSession } from "@/hooks/useAuthSession";
@@ -105,21 +104,8 @@ export default function BrandsManufacturersView() {
       return;
     }
 
-    // Keep linked products consistent: new brand name and the brand owner's name.
-    if (previous) {
-      saveProducts(
-        products.map((product) =>
-          product.brand === previous.name
-            ? {
-                ...product,
-                brand: name,
-                manufacturer: owner?.name ?? product.manufacturer,
-              }
-            : product
-        )
-      );
-    }
-
+    // Linked products show the new brand name by themselves: the product list
+    // reloads after a brand change (RTK Query "Brand" tag).
     setBrandForm(null);
     setBrandError("");
   }
@@ -164,17 +150,7 @@ export default function BrandsManufacturersView() {
       return;
     }
 
-    // A renamed manufacturer is renamed on its products too.
-    if (previous && previous.name !== name) {
-      saveProducts(
-        products.map((product) =>
-          product.manufacturer === previous.name
-            ? { ...product, manufacturer: name }
-            : product
-        )
-      );
-    }
-
+    // A renamed manufacturer shows on its products by itself (the product list reloads).
     setManufacturerForm(null);
     setManufacturerError("");
   }

@@ -21,7 +21,6 @@ import DataTable, { type TableColumn, } from "@/components/ui/DataTable";
 import {
     formatPrice,
     stockStates,
-    saveProducts,
     getProductListStatus,
     getProductStatusTone,
     getWebsiteStatus,
@@ -29,6 +28,7 @@ import {
 } from "@/data/products/products";
 import { useProducts } from "@/hooks/useProducts";
 import { useAuthSession } from "@/hooks/useAuthSession";
+import { useSetProductStatusMutation } from "@/redux/services/productsApi";
 
 import EmptyState from "@/components/ui/EmptyState";
 
@@ -135,6 +135,9 @@ export default function ProductsView({
     const [manufacturer, setManufacturer] = useState(initialManufacturer);
     const [view, setView] = useState<ViewMode>("table");
 
+    // PATCH /api/products/:id/status
+    const [setProductStatus] = useSetProductStatusMutation();
+
     const clearFilters = () => {
         setSearch("");
         setCategory("All");
@@ -144,12 +147,9 @@ export default function ProductsView({
     };
 
     // Records are never deleted: products are activated or deactivated instead.
+    // The list reloads by itself after the change (RTK Query "Product" tag).
     function toggleActive(product: Product) {
-        saveProducts(
-            products.map((item) =>
-                item.id === product.id ? { ...item, isActive: !item.isActive } : item
-            )
-        );
+        void setProductStatus({ id: product.id, isActive: !product.isActive });
     }
 
     const tableColumns: TableColumn<Product>[] = canManage

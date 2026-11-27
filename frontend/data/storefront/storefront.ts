@@ -1,5 +1,4 @@
 import {
-  initialProducts,
   isSellable,
   isPubliclyVisible,
   type Product,
@@ -35,10 +34,6 @@ export function getStorefrontProducts<T extends Product>(products: T[]): T[] {
  * Popular and new arrivals are calculated (see StorefrontHome).
  */
 
-/** Used only before anything is flagged / sold / received (e.g. older saved data). */
-export const fallbackFeaturedIds = ["1", "4", "6"];
-export const fallbackPopularIds = ["1", "2", "3", "4"];
-export const fallbackNewArrivalIds = ["6", "3", "2"];
 
 /** Catalog availability. `stock` on storefront products already excludes stock reserved by open orders. */
 export function isProductAvailable(product: Product): boolean {
@@ -50,14 +45,20 @@ export function isCatalogVisible(product: Product): boolean {
   return isPubliclyVisible(product);
 }
 
-/** Server-side lookup of the demo catalog (used for page titles only). */
-export function getStorefrontProduct(id: string) {
-  return getStorefrontProducts(initialProducts).find(
-    (product) => product.id === id
-  );
+/** Server-side lookup for the page title: GET /api/public/products/:id (no sign-in). */
+export async function getStorefrontProduct(id: string) {
+  try {
+    const response = await fetch(
+      `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api"}/public/products/${encodeURIComponent(id)}`,
+      { cache: "no-store" }
+    );
+    return response.ok ? ((await response.json()) as Pick<Product, "name" | "pack">) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
-export function getProductName(product: Product) {
+export function getProductName(product: Pick<Product, "name" | "pack">) {
   return `${product.name} ${product.pack}`;
 }
 

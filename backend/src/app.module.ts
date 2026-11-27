@@ -14,6 +14,7 @@ import { RolesGuard } from './common/guards/roles.guard';
 import { validateEnv } from './config/env.validation';
 import { MailModule } from './mail/mail.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { ProductsModule } from './products/products.module';
 import { SecurityEventsModule } from './security-events/security-events.module';
 import { UsersModule } from './users/users.module';
 
@@ -50,6 +51,9 @@ import { UsersModule } from './users/users.module';
 
     // Module 4
     BrandsModule,
+
+    // Module 5
+    ProductsModule,
   ],
   controllers: [AppController],
   providers: [

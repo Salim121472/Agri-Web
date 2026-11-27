@@ -12,14 +12,19 @@ import {
 import { getBrandManufacturer } from "@/data/brands/brands";
 import {
   productUnits,
-  saveProducts,
   type Product,
 } from "@/data/products/products";
 import { useAuthSession } from "@/hooks/useAuthSession";
 import { useCategories } from "@/hooks/useCategories";
 import { useBrands } from "@/hooks/useBrands";
-import { useProducts } from "@/hooks/useProducts";
+import { useProducts, useProductsLoading } from "@/hooks/useProducts";
 import { logAudit } from "@/data/audit-logs/auditLogs";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
+import {
+  useCreateProductMutation,
+  useUpdateProductMutation,
+} from "@/redux/services/productsApi";
+import type { ApiProduct } from "@/types/products";
 
 import { getBusinessSettings } from "@/data/settings/businessSettings";
 
@@ -103,12 +108,37 @@ const fields: {
 
 const MAX_IMAGES = 4;
 
+/** Form values of a saved product (edit mode). */
+const toFormValues = (product: Product): ProductFormValues => ({
+  name: product.name,
+  sku: product.sku,
+  barcode: product.barcode,
+  brand: product.brand,
+  category: product.category,
+  activeIngredient: product.activeIngredient,
+  manufacturer: product.manufacturer,
+  crop: product.crop,
+  problem: product.problem,
+  packSize: product.pack,
+  purchasePrice: String(product.costPrice),
+  sellingPrice: String(product.price),
+  lowStockLevel: String(product.lowStockLevel),
+  unit: product.unit,
+  usageInformation: product.description ?? "",
+});
+
 export default function AddProductForm({ productId }: Props) {
   const router = useRouter();
   const { can, session } = useAuthSession();
   const categories = useCategories();
   const { brands, manufacturers } = useBrands();
   const products = useProducts();
+  const productsLoading = useProductsLoading();
+
+  // POST /api/products (new) and PATCH /api/products/:id (edit).
+  const [createProduct, { isLoading: creating }] = useCreateProductMutation();
+  const [updateProduct, { isLoading: updating }] = useUpdateProductMutation();
+  const saving = creating || updating;
 
   const existing = productId
     ? products.find((product) => product.id === productId)
@@ -117,23 +147,7 @@ export default function AddProductForm({ productId }: Props) {
 
   const [values, setValues] = useState<ProductFormValues>(() =>
     existing
-      ? {
-          name: existing.name,
-          sku: existing.sku,
-          barcode: existing.barcode,
-          brand: existing.brand,
-          category: existing.category,
-          activeIngredient: existing.activeIngredient,
-          manufacturer: existing.manufacturer,
-          crop: existing.crop,
-          problem: existing.problem,
-          packSize: existing.pack,
-          purchasePrice: String(existing.costPrice),
-          sellingPrice: String(existing.price),
-          lowStockLevel: String(existing.lowStockLevel),
-          unit: existing.unit,
-          usageInformation: existing.description ?? "",
-        }
+      ? toFormValues(existing)
            : // New products start with the default low-stock level from Business Settings.
         { ...emptyValues, lowStockLevel: String(getBusinessSettings().defaultLowStock) }
   );
@@ -143,6 +157,17 @@ export default function AddProductForm({ productId }: Props) {
   const [labelVerified, setLabelVerified] = useState(existing?.labelVerified ?? false);
   const [images, setImages] = useState<File[]>([]);
   const [error, setError] = useState("");
+
+  // After a page reload the products arrive a moment later: fill the form once they do.
+  const [filledFor, setFilledFor] = useState(existing?.id ?? "");
+  if (existing && filledFor !== existing.id) {
+    setFilledFor(existing.id);
+    setValues(toFormValues(existing));
+    setIsActive(existing.isActive);
+    setIsPublished(existing.isPublished);
+    setIsFeatured(existing.isFeatured ?? false);
+    setLabelVerified(existing.labelVerified);
+  }
 
   // Purchase cost is hidden from roles without cost access (e.g. Inventory Staff).
   const canSeeCost = can("products.cost");
@@ -199,8 +224,9 @@ export default function AddProductForm({ productId }: Props) {
     setImages((current) => [...current, ...selected].slice(0, MAX_IMAGES));
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (saving) return;
     setError("");
 
     const purchasePrice = Number(values.purchasePrice);
@@ -247,51 +273,65 @@ export default function AddProductForm({ productId }: Props) {
       return;
     }
 
-    const saved: Product = {
-      // Stock and images are not edited here: stock comes from purchases and batches.
-      ...existing,
-      id: existing?.id ?? `p-${crypto.randomUUID()}`,
+    // The API works with ids; the dropdowns show names (names are unique).
+    const categoryId = categories.find((item) => item.name === values.category)?.id ?? "";
+    const brandId = brands.find((item) => item.name === values.brand)?.id ?? null;
+    const manufacturerId = manufacturers.find((item) => item.name === values.manufacturer)?.id ?? null;
+    const published = isActive && labelVerified && isPublished;
+
+    // Stock and images are not sent: stock comes from purchases and batches,
+    // and images are uploaded once file storage is connected.
+    const input = {
+      name: values.name.trim(),
       sku,
       barcode,
-      name: values.name.trim(),
-      category: values.category,
-      brand: values.brand,
-      manufacturer: values.manufacturer,
+      categoryId,
+      brandId,
+      manufacturerId,
       activeIngredient: values.activeIngredient.trim(),
       crop: values.crop.trim(),
       problem: values.problem.trim(),
       pack: values.packSize.trim(),
       unit: values.unit,
-      // Roles without cost access keep the existing cost price.
-      costPrice: canSeeCost ? purchasePrice : existing?.costPrice ?? 0,
+      // Roles without cost access do not send it (the API keeps the saved cost).
+      ...(canSeeCost ? { costPrice: purchasePrice } : {}),
       price: sellingPrice,
       lowStockLevel,
-      stock: existing?.stock ?? 0,
+      description: values.usageInformation.trim(),
       isActive,
-      isPublished: isActive && labelVerified && isPublished,
+      isPublished: published,
       labelVerified,
-      description: values.usageInformation.trim() || undefined,
+      isFeatured: published && isFeatured,
     };
 
-    // Demo save. Replace with POST /products or PATCH /products/:id when the API is ready;
-    // price changes must also be written to the audit log by the backend.
-    saveProducts(
-      existing
-        ? products.map((product) => (product.id === saved.id ? saved : product))
-        : [...products, saved]
-    );
+    let saved: ApiProduct;
+    try {
+      saved = existing
+        ? await updateProduct({ id: existing.id, ...input }).unwrap()
+        : await createProduct(input).unwrap();
+    } catch (apiError) {
+      setError(getApiErrorMessage(apiError));
+      return;
+    }
 
     // Price changes are sensitive and go to the audit log.
-    if (existing && (existing.price !== saved.price || existing.costPrice !== saved.costPrice)) {
+    if (
+      existing &&
+      (existing.price !== sellingPrice || (canSeeCost && existing.costPrice !== purchasePrice))
+    ) {
+      const savedCost = canSeeCost ? purchasePrice : existing.costPrice;
       logAudit(
         session?.name ?? "Unknown",
         "Product price changed",
-        `${saved.name}: selling ${existing.price} → ${saved.price}, cost ${existing.costPrice} → ${saved.costPrice}`
+        `${saved.name}: selling ${existing.price} → ${saved.price}, cost ${existing.costPrice} → ${savedCost}`
       );
     }
 
     router.push(`/dashboard/products?view=details&id=${encodeURIComponent(saved.id)}`);
   }
+
+  // Wait for the product list before deciding the product does not exist.
+  if (productId && !existing && productsLoading) return null;
 
   if (productId && !existing) {
     return (

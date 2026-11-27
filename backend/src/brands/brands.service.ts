@@ -162,14 +162,21 @@ export class BrandsService {
 
     const brand = await this.save(
       () =>
-        this.prisma.brand.update({
-          where: { id },
-          data: {
-            name: dto.name ?? current.name,
-            manufacturerId,
-            status: dto.status ? toStatus(dto.status) : current.status,
-          },
-          include: { manufacturer: true },
+        this.prisma.$transaction(async (tx) => {
+          // Module 5: a brand's products always use the brand owner, so they move with it.
+          if (manufacturerId && manufacturerId !== current.manufacturerId) {
+            await tx.product.updateMany({ where: { brandId: id }, data: { manufacturerId } });
+          }
+
+          return tx.brand.update({
+            where: { id },
+            data: {
+              name: dto.name ?? current.name,
+              manufacturerId,
+              status: dto.status ? toStatus(dto.status) : current.status,
+            },
+            include: { manufacturer: true },
+          });
         }),
       'brand',
     );

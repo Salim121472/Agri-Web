@@ -11,7 +11,7 @@ import {
 } from "@/data/products/products";
 import StatusBadge from "@/components/ui/StatusBadge";
 import { useAuthSession } from "@/hooks/useAuthSession";
-import { useProducts } from "@/hooks/useProducts";
+import { useProducts, useProductsLoading } from "@/hooks/useProducts";
 
 import {
   getBatchRows,
@@ -30,6 +30,10 @@ export default function ProductDetailsView({ productId }: Props) {
   const { can } = useAuthSession();
   const inventory = useInventory();
   const product = useProducts().find((item) => item.id === productId);
+  const productsLoading = useProductsLoading();
+
+  // Wait for the product list before deciding the product does not exist.
+  if (!product && productsLoading) return null;
 
   if (!product) {
     return (
