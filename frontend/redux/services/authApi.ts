@@ -16,6 +16,7 @@ import type {
 import {
   clearCredentials,
   setCredentials,
+  setMfaEnabled,
   setMfaToken,
 } from "@/redux/features/auth/authSlice";
 
@@ -224,6 +225,15 @@ export const authApi = createApi({
         method: "POST",
         body,
       }),
+      async onQueryStarted(_arg, { dispatch, queryFulfilled }) {
+        try {
+          await queryFulfilled;
+          // MFA is on: the dashboard opens normally from now on.
+          dispatch(setMfaEnabled(true));
+        } catch {
+          // The Set up MFA page shows the error message.
+        }
+      },
     }),
 
     // POST /auth/mfa/disable — needs the password and a current 6-digit code.
@@ -233,6 +243,15 @@ export const authApi = createApi({
         method: "POST",
         body,
       }),
+      async onQueryStarted(_arg, { dispatch, queryFulfilled }) {
+        try {
+          await queryFulfilled;
+          // MFA is required for every role: the user must set it up again (e.g. on a new phone).
+          dispatch(setMfaEnabled(false));
+        } catch {
+          // The screen shows the error message.
+        }
+      },
     }),
 
     // POST /auth/mfa/recovery-codes — new set of recovery codes; the old ones stop working.

@@ -5,16 +5,18 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import CategoryParentSelect from "./CategoryParentSelect";
 import {
-  loadCategories,
-  saveCategories,
   createSlug,
   getChildren,
   countCategoryProducts,
   validateParent,
-  type Category,
   type CategoryStatus,
 } from "@/data/categories/categories";
 import { useProducts } from "@/hooks/useProducts";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
+import {
+  useGetCategoriesQuery,
+  useUpdateCategoryMutation,
+} from "@/redux/services/categoriesApi";
 
 const inputClass =
   "h-10 w-full rounded-lg border border-[#DCE4DC] bg-white px-3 text-sm text-[#1C2A20] outline-none focus:border-[#1E5A3B] focus:ring-2 focus:ring-[#1E5A3B]/10";
@@ -29,10 +31,10 @@ export default function EditCategoryView({
   const router = useRouter();
   const products = useProducts();
 
-  // Rendered in the browser only (see the products page), so the saved
-  // categories (shared with the product form and the website) are read directly.
-  const [categories] =
-    useState<Category[]>(loadCategories);
+  // GET /api/categories — all categories (also needed for the parent and duplicate checks).
+  const { data: categories = [], isLoading } = useGetCategoriesQuery();
+  // PATCH /api/categories/:id
+  const [updateCategory, { isLoading: saving }] = useUpdateCategoryMutation();
   const saved = categories.find((item) => item.id === categoryId);
 
   const [error, setError] = useState("");
@@ -48,6 +50,19 @@ export default function EditCategoryView({
   const [status, setStatus] =
     useState<CategoryStatus>(saved?.status ?? "Active");
 
+  // After a page reload the categories arrive a moment later: fill the form once they do.
+  const [filledFor, setFilledFor] = useState(saved?.id ?? "");
+  if (saved && filledFor !== saved.id) {
+    setFilledFor(saved.id);
+    setName(saved.name);
+    setGroup(saved.group);
+    setParentId(saved.parentId ?? "");
+    setSlug(saved.slug ?? createSlug(saved.name));
+    setSortOrder(String(saved.sortOrder ?? 0));
+    setImage(saved.image ?? "");
+    setStatus(saved.status);
+  }
+
   const category = categories.find(
     (item) => item.id === categoryId
   );
@@ -62,10 +77,11 @@ export default function EditCategoryView({
 
   const subcategories = getChildren(categoryId, categories);
 
-  function handleSubmit(
+  async function handleSubmit(
     event: FormEvent<HTMLFormElement>
   ) {
     event.preventDefault();
+    if (saving) return;
     setError("");
 
     if (!category) return;
@@ -135,40 +151,29 @@ export default function EditCategoryView({
       return;
     }
 
-    const updated = categories.map((item) => {
-      if (item.id === categoryId) {
-        return {
-          ...item,
-          name: cleanName,
-          group: cleanGroup,
-          parentId: parentId || null,
-          slug: cleanSlug,
-          sortOrder: order,
-          image: image.trim(),
-          status,
-        };
-      }
-
-      // Subcategories follow their parent's group.
-      if (item.parentId === categoryId) {
-        return { ...item, group: cleanGroup };
-      }
-
-      return item;
-    });
-
+    // The API also moves the subcategories to the new group.
     try {
-      saveCategories(updated);
+      await updateCategory({
+        id: categoryId,
+        name: cleanName,
+        group: cleanGroup,
+        parentId: parentId || null,
+        slug: cleanSlug,
+        sortOrder: order,
+        image: image.trim(),
+        status,
+      }).unwrap();
 
       router.push(
         "/dashboard/products?view=categories"
       );
-    } catch {
-      setError(
-        "Unable to save category changes."
-      );
+    } catch (apiError) {
+      setError(getApiErrorMessage(apiError));
     }
   }
+
+  // Wait for the categories before deciding "not found".
+  if (isLoading) return null;
 
   if (!category) {
     return (
@@ -392,6 +397,7 @@ export default function EditCategoryView({
         <div className="flex flex-wrap items-center gap-3">
           <button
             type="submit"
+            disabled={saving}
             className="inline-flex h-10 min-w-[145px] items-center justify-center rounded-lg bg-[#1E5A3B] px-5 text-xs font-semibold text-white hover:bg-[#174A31]"
           >
             Save category
@@ -405,12 +411,6 @@ export default function EditCategoryView({
           </Link>
         </div>
       </form>
-
-      <p className="text-xs text-[#87948A]">
-        Demonstration only. Category changes are saved
-        in this browser and are not yet sent to the
-        database.
-      </p>
     </div>
   );
 }

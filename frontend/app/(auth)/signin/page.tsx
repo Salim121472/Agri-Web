@@ -54,7 +54,8 @@ export default function LoginPage() {
       return;
     }
 
-    router.replace(getNextPath());
+    // MFA is required for every role: an account without it sets it up first.
+    router.replace(result.session.mfaEnabled ? getNextPath() : "/setup-mfa");
   };
 
   return (

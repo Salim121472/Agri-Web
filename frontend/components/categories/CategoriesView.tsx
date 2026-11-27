@@ -5,7 +5,6 @@ import { useState, type FormEvent } from "react";
 
 import CategoryParentSelect from "./CategoryParentSelect";
 import {
-  saveCategories,
   createSlug,
   getParent,
   getChildren,
@@ -18,6 +17,11 @@ import {
 import { useProducts } from "@/hooks/useProducts";
 import { useCategories } from "@/hooks/useCategories";
 import { useAuthSession } from "@/hooks/useAuthSession";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
+import {
+  useCreateCategoryMutation,
+  useSetCategoryStatusMutation,
+} from "@/redux/services/categoriesApi";
 
 const fieldClass =
   "h-10 w-full rounded-lg border border-[#DCE3DC] px-3 text-sm outline-none focus:border-[#287B4B]";
@@ -27,6 +31,10 @@ export default function CategoriesView() {
   const products = useProducts();
   const { can } = useAuthSession();
   const canManage = can("products.manage");
+
+  // POST /api/categories and PATCH /api/categories/:id/status.
+  const [createCategory, { isLoading: saving }] = useCreateCategoryMutation();
+  const [setCategoryStatus] = useSetCategoryStatusMutation();
 
   const [showForm, setShowForm] = useState(false);
   const [name, setName] = useState("");
@@ -45,8 +53,9 @@ export default function CategoriesView() {
     setError("");
   }
 
-  function handleAddCategory(event: FormEvent<HTMLFormElement>) {
+  async function handleAddCategory(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (saving) return;
 
     const cleanName = name.trim();
     // A subcategory always uses its parent's group.
@@ -75,36 +84,33 @@ export default function CategoriesView() {
       return;
     }
 
-    // New categories go to the end of their level.
-    const siblings = categories.filter(
-      (item) => (item.parentId ?? "") === parentId
-    );
-    const sortOrder =
-      Math.max(0, ...siblings.map((item) => item.sortOrder ?? 0)) + 1;
+    // The API saves it and puts it at the end of its level (sort order).
+    try {
+      await createCategory({
+        name: cleanName,
+        group: cleanGroup,
+        parentId: parentId || null,
+        slug,
+      }).unwrap();
+    } catch (apiError) {
+      setError(getApiErrorMessage(apiError));
+      return;
+    }
 
-    const newCategory: Category = {
-      id: crypto.randomUUID(),
-      name: cleanName,
-      group: cleanGroup,
-      status: "Active",
-      parentId: parentId || null,
-      slug,
-      sortOrder,
-    };
-
-    saveCategories([...categories, newCategory]);
     resetForm();
     setShowForm(false);
   }
 
-  function toggleStatus(category: Category) {
-    saveCategories(
-      categories.map((item) =>
-        item.id === category.id
-          ? { ...item, status: item.status === "Active" ? "Inactive" : "Active" }
-          : item
-      )
-    );
+  async function toggleStatus(category: Category) {
+    setError("");
+    try {
+      await setCategoryStatus({
+        id: category.id,
+        status: category.status === "Active" ? "Inactive" : "Active",
+      }).unwrap();
+    } catch (apiError) {
+      setError(getApiErrorMessage(apiError));
+    }
   }
 
   const headings = ["Category", "Parent", "Group", "Products", "Status"];
@@ -207,6 +213,7 @@ export default function CategoriesView() {
           <div className="mt-5 flex gap-3">
             <button
               type="submit"
+              disabled={saving}
               className="rounded-lg bg-[#1E5A3B] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#174A31]"
             >
               Save category

@@ -1,3 +1,5 @@
+"use client";
+
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -9,8 +11,14 @@ import {
 import PageHeader from "@/components/ui/PageHeader";
 import { roles } from "@/data/users/users";
 import { permissionList, rolePermissions } from "@/data/auth/permissions";
+import { useGetRolesQuery } from "@/redux/services/usersApi";
 
 export default function RolePermissionsView() {
+  // GET /api/users/roles — the permissions the API enforces. The local list is shown while it loads.
+  const { data: roleInfo } = useGetRolesQuery();
+  const permissionsOf = (role: (typeof roles)[number]) =>
+    roleInfo?.find((item) => item.role === role)?.permissions ?? rolePermissions[role];
+
   return (
     <div className="space-y-7">
       <PageHeader
@@ -50,7 +58,7 @@ export default function RolePermissionsView() {
                 <td className="px-5 py-4">{row.label}</td>
                 {roles.map((role) => (
                   <td key={role} className="px-5 py-4">
-                    {rolePermissions[role].includes(row.key) ? (
+                    {permissionsOf(role).includes(row.key) ? (
                       <Check size={18} className="text-[#287B4B]" aria-label="Allowed" />
                     ) : (
                       <Minus size={18} className="text-[#B34B3D]" aria-label="Restricted" />
@@ -74,8 +82,8 @@ export default function RolePermissionsView() {
           roles, sessions and business settings.
         </p>
         <p className="mt-3 text-xs">
-          These rules are applied in the dashboard now. The backend
-          must enforce the same rules on every API request.
+          These rules are enforced by the API on every request. The
+          dashboard only hides what a role is not allowed to use.
         </p>
       </div>
     </div>

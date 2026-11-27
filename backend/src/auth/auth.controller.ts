@@ -15,7 +15,7 @@ import { Throttle } from '@nestjs/throttler';
 import type { CookieOptions, Request, Response } from 'express';
 
 import type { AuthUser, RequestMeta } from '../common/auth-user';
-import { CurrentUser, Public, ReqMeta, Roles } from '../common/decorators';
+import { AllowWithoutMfa, CurrentUser, Public, ReqMeta, Roles } from '../common/decorators';
 import { PrismaService } from '../prisma/prisma.service';
 import { SecurityEventsService } from '../security-events/security-events.service';
 import { AUTH, EMAIL_THROTTLE, STRICT_THROTTLE } from './auth.constants';
@@ -159,6 +159,7 @@ export class AuthController {
 
   // ─── Current user and sessions ───────────────────────────────────────────
 
+  @AllowWithoutMfa()
   @Get('me')
   me(@CurrentUser() user: AuthUser) {
     return this.auth.me(user);
@@ -203,12 +204,14 @@ export class AuthController {
 
   // ─── MFA ─────────────────────────────────────────────────────────────────
 
+  @AllowWithoutMfa()
   @HttpCode(200)
   @Post('mfa/setup')
   startMfaSetup(@CurrentUser() user: AuthUser) {
     return this.mfa.startSetup(user);
   }
 
+  @AllowWithoutMfa()
   @Throttle(STRICT_THROTTLE)
   @HttpCode(200)
   @Post('mfa/enable')

@@ -1,11 +1,11 @@
-import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
+import { CanActivate, ExecutionContext, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import type { Request } from 'express';
 
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthUser } from '../auth-user';
-import { IS_PUBLIC_KEY } from '../decorators';
+import { ALLOW_WITHOUT_MFA_KEY, IS_PUBLIC_KEY } from '../decorators';
 
 export type AccessTokenPayload = {
   sub: string;
@@ -18,6 +18,7 @@ export type AccessTokenPayload = {
  * Checks the "Authorization: Bearer <access token>" header, then checks in the database
  * that the session was not ended (sign-out, forced logout) and the account is still active.
  * That database check is what makes a forced logout take effect immediately.
+ * MFA is required for every role: until it is turned on, only @AllowWithoutMfa() routes work.
  */
 @Injectable()
 export class AccessTokenGuard implements CanActivate {
@@ -48,7 +49,7 @@ export class AccessTokenGuard implements CanActivate {
 
     const session = await this.prisma.session.findUnique({
       where: { id: payload.sid },
-      include: { user: { select: { id: true, name: true, email: true, role: true, status: true } } },
+      include: { user: { select: { id: true, name: true, email: true, role: true, status: true, mfaEnabled: true } } },
     });
 
     const valid =
@@ -59,6 +60,14 @@ export class AccessTokenGuard implements CanActivate {
       session.user.status === 'ACTIVE';
 
     if (!valid) throw new UnauthorizedException('Your session has ended. Please sign in again.');
+
+    const allowWithoutMfa = this.reflector.getAllAndOverride<boolean>(ALLOW_WITHOUT_MFA_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (!session.user.mfaEnabled && !allowWithoutMfa) {
+      throw new ForbiddenException('Set up MFA to continue. It is required for every account.');
+    }
 
     request.user = {
       id: session.user.id,

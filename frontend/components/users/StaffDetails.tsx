@@ -1,5 +1,8 @@
+"use client";
+
+import { useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, UserRound, History, Pencil, LogOut } from "lucide-react";
+import { ArrowLeft, UserRound, History, Pencil, LogOut, Send } from "lucide-react";
 import PageHeader from "@/components/ui/PageHeader";
 import StatusBadge from "@/components/ui/StatusBadge";
 import DashboardCard from "@/components/dashboard/DashboardCard";
@@ -9,6 +12,8 @@ import {
   type StaffActivity,
 } from "@/data/users/users";
 import type { StaffSecurity } from "@/data/auth/auth";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
+import { useResendInvitationMutation } from "@/redux/services/usersApi";
 
 function formatDateTime(value?: string) {
   if (!value) return "Never";
@@ -37,6 +42,21 @@ export default function StaffDetails({
   const userActivities = activities.filter(
     (activity) => activity.userId === user.id
   );
+
+  // POST /api/users/:id/resend-invitation — only for someone who has not accepted yet.
+  const [resendInvitation, { isLoading: resending }] = useResendInvitationMutation();
+  const [resendMessage, setResendMessage] = useState("");
+  const canResend = Boolean(user.invitePending) && user.status === "Active";
+
+  async function handleResend() {
+    setResendMessage("");
+    try {
+      const result = await resendInvitation(user.id).unwrap();
+      setResendMessage(result.message);
+    } catch (error) {
+      setResendMessage(getApiErrorMessage(error));
+    }
+  }
 
   return (
     <div className="space-y-6">
@@ -131,6 +151,23 @@ export default function StaffDetails({
               <p className="mt-2 text-xs text-[#718075]">
                 Ends every active session for {user.name}. They must sign in again.
               </p>
+
+              {canResend && (
+                <div className="mt-4">
+                  <button
+                    type="button"
+                    onClick={handleResend}
+                    disabled={resending}
+                    className="inline-flex h-11 items-center gap-2 rounded-lg border border-[#1E5A3B] bg-white px-4 text-sm font-semibold text-[#1E5A3B] hover:bg-[#1E5A3B] hover:text-white disabled:opacity-60"
+                  >
+                    <Send size={16} /> {resending ? "Sending..." : "Resend invitation"}
+                  </button>
+                  <p className="mt-2 text-xs text-[#718075]">
+                    {resendMessage ||
+                      `${user.name} has not accepted the invitation yet. A new link replaces the old one.`}
+                  </p>
+                </div>
+              )}
             </>
           )}
         </div>
@@ -152,7 +189,7 @@ export default function StaffDetails({
                 <div>
                   <p className="text-sm font-semibold">{activity.action}</p>
                   <p className="mt-1 text-xs text-[#718075]">
-                    {activity.date}
+                    {formatDateTime(activity.date)}
                   </p>
                 </div>
               </div>
@@ -160,11 +197,6 @@ export default function StaffDetails({
           )}
         </div>
       </DashboardCard>
-
-      <p className="text-xs text-[#879288]">
-        Demo activity only. Real login and security events belong to
-        the authentication/security and audit-log workflows.
-      </p>
     </div>
   );
 }

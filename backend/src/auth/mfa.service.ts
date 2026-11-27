@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as argon2 from 'argon2';
 import { randomBytes } from 'node:crypto';
@@ -12,7 +12,7 @@ import { SecurityEventsService } from '../security-events/security-events.servic
 import { AUTH } from './auth.constants';
 
 /**
- * Optional MFA for the owner and administrators (Module 1).
+ * MFA for every account (Module 1). Required for all roles: see AccessTokenGuard.
  * Works with any authenticator app (Google Authenticator, Microsoft Authenticator, Authy).
  * Setup: start → scan QR (otpauth URL) → confirm a code → recovery codes are shown once.
  */
@@ -30,10 +30,6 @@ export class MfaService {
 
   /** Step 1: creates a new secret. The frontend turns otpauthUrl into a QR code. */
   async startSetup(user: AuthUser) {
-    if (!AUTH.mfaRoles.includes(user.role)) {
-      throw new ForbiddenException('MFA is available for the owner and administrators.');
-    }
-
     const account = await this.prisma.user.findUniqueOrThrow({ where: { id: user.id } });
     if (account.mfaEnabled) throw new BadRequestException('MFA is already turned on.');
 

@@ -162,6 +162,37 @@ model SecurityEvent {
   @@index([type, createdAt])
 }
 
+// ─── Module 3: product categories ────────────────────────────────────────────
+
+enum CategoryStatus {
+  ACTIVE
+  INACTIVE
+}
+
+/// Categories and subcategories (two levels only). Never deleted: deactivate instead.
+model Category {
+  id        String         @id @default(uuid())
+  /// Unique (also checked case-insensitively by the API).
+  name      String         @unique
+  /// URL name for the public website, e.g. "plant-growth-regulators".
+  slug      String         @unique
+  /// e.g. "Crop protection". A subcategory always uses its parent's group.
+  group     String
+  status    CategoryStatus @default(ACTIVE)
+  /// Empty for a top-level category.
+  parentId  String?
+  parent    Category?      @relation("CategoryTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children  Category[]     @relation("CategoryTree")
+  /// Order in storefront navigation (lowest first), within the same level.
+  sortOrder Int            @default(0)
+  /// Icon or image for the public website (file name or URL).
+  image     String?
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  @@index([parentId, sortOrder])
+}
+
 // ─── Module 24 (started here): business profile ──────────────────────────────
 
 /// Single row (id = 1). Module 24 adds the remaining business settings.

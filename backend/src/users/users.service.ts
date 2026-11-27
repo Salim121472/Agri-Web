@@ -154,10 +154,17 @@ export class UsersService {
     }
     if (dto.email !== user.email) await this.assertEmailFree(dto.email);
 
+    const emailChanged = dto.email !== user.email;
     const updated = await this.prisma.user.update({
       where: { id },
       data: { name: dto.name, email: dto.email, phone: dto.phone || null, role: newRole },
     });
+
+    // Invitation not accepted yet and the email was corrected: the old link stops working
+    // (createToken ends older tokens) and a new one goes to the new address.
+    if (emailChanged && !updated.passwordHash && updated.status === 'ACTIVE') {
+      await this.sendInvitation(updated, owner.name);
+    }
 
     if (newRole !== user.role) {
       // New role = new permissions: end every session so they sign in again with the new access.

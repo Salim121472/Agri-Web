@@ -1,5 +1,3 @@
-import type { Role } from '../generated/prisma/enums';
-
 /** All Module 1 security settings in one place. */
 export const AUTH = {
   /** Access token lifetime. The frontend refreshes it silently with the refresh cookie. */
@@ -26,8 +24,11 @@ export const AUTH = {
   /** Time to type the MFA code after a correct password. */
   mfaTokenSeconds: 5 * 60,
   recoveryCodeCount: 10,
-  /** MFA is optional and only offered to the owner and administrators. */
-  mfaRoles: ['OWNER', 'MANAGER'] as Role[],
+  /**
+   * MFA is required for every account (every role). A user without MFA can sign in,
+   * but until MFA is set up the API only allows the routes marked @AllowWithoutMfa()
+   * (see AccessTokenGuard), so the frontend sends them to the Set up MFA page.
+   */
 } as const;
 
 /** Stricter rate limits for routes attackers try to brute-force (per IP address). */

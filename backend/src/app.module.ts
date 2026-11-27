@@ -6,12 +6,15 @@ import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 
 import { AppController } from './app.controller';
 import { AuthModule } from './auth/auth.module';
+import { CategoriesModule } from './categories/categories.module';
 import { AccessTokenGuard } from './common/guards/access-token.guard';
+import { PermissionsGuard } from './common/guards/permissions.guard';
 import { RolesGuard } from './common/guards/roles.guard';
 import { validateEnv } from './config/env.validation';
 import { MailModule } from './mail/mail.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { SecurityEventsModule } from './security-events/security-events.module';
+import { UsersModule } from './users/users.module';
 
 @Module({
   imports: [
@@ -37,6 +40,12 @@ import { SecurityEventsModule } from './security-events/security-events.module';
 
     // Module 1
     AuthModule,
+
+    // Module 2
+    UsersModule,
+
+    // Module 3
+    CategoriesModule,
   ],
   controllers: [AppController],
   providers: [
@@ -44,6 +53,7 @@ import { SecurityEventsModule } from './security-events/security-events.module';
     { provide: APP_GUARD, useClass: ThrottlerGuard }, // 1. rate limit
     { provide: APP_GUARD, useClass: AccessTokenGuard }, // 2. signed in? (skipped for @Public routes)
     { provide: APP_GUARD, useClass: RolesGuard }, // 3. allowed role? (only for @Roles routes)
+    { provide: APP_GUARD, useClass: PermissionsGuard }, // 4. allowed action? (only for @RequirePermissions routes)
   ],
 })
 export class AppModule {}

@@ -24,141 +24,95 @@ import StaffDetails from "./StaffDetails";
 import RolePermissionsView from "./RolePermissionsView";
 import InviteStaffView from "./InviteStaffView";
 
-import {
-  initialStaffActivities,
-  getInitials,
-  loadStaffUsers,
-  saveStaffUsers,
-  type StaffUser,
-  type StaffActivity,
-} from "@/data/users/users";
-import { getStaffSecurity, revokeUserSessions } from "@/data/auth/auth";
+import { getInitials, type StaffUser } from "@/data/users/users";
 import { logAudit } from "@/data/audit-logs/auditLogs";
 import { useAuthSession } from "@/hooks/useAuthSession";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
+import {
+  useForceLogoutMutation,
+  useGetStaffDetailsQuery,
+  useGetStaffQuery,
+  useInviteStaffMutation,
+  useSetStaffStatusMutation,
+  useUpdateStaffMutation,
+} from "@/redux/services/usersApi";
 
 type Props = {
   view?: string;
   id?: string;
 };
 
-const ACTIVITY_KEY = "agribusiness-demo-user-activity-v1";
-
 export default function UsersView({ view, id }: Props) {
   const router = useRouter();
   const { session } = useAuthSession();
-  // Rendered in the browser only (see the users page), so saved records are read directly.
-  // Staff list is shared with sign-in, so a disabled account cannot log in.
-  const [users, setUsers] = useState<StaffUser[]>(loadStaffUsers);
-  const [activities, setActivities] = useState<StaffActivity[]>(() => {
-    try {
-      const stored = sessionStorage.getItem(ACTIVITY_KEY);
-      return stored ? (JSON.parse(stored) as StaffActivity[]) : initialStaffActivities;
-    } catch {
-      return initialStaffActivities;
-    }
+
+  // GET /api/users — the staff list from the database.
+  const { data: users = [], isLoading, error: loadError } = useGetStaffQuery();
+  // GET /api/users/:id — profile, sign-in info and activity history (details page only).
+  const { data: details } = useGetStaffDetailsQuery(id ?? "", {
+    skip: view !== "details" || !id,
   });
+
+  const [inviteStaff] = useInviteStaffMutation();
+  const [updateStaff] = useUpdateStaffMutation();
+  const [setStaffStatus] = useSetStaffStatusMutation();
+  const [forceLogout] = useForceLogoutMutation();
+
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
+  const [actionError, setActionError] = useState("");
 
-  function persistUsers(next: StaffUser[]) {
-    setUsers(next);
-    saveStaffUsers(next);
-  }
-
-  function persistActivity(next: StaffActivity[]) {
-    setActivities(next);
-    sessionStorage.setItem(ACTIVITY_KEY, JSON.stringify(next));
-  }
-
-  function addActivity(userId: string, action: string) {
-    const next = [
-      {
-        id: crypto.randomUUID(),
-        userId,
-        action,
-        date: new Date().toLocaleDateString("en-GB", {
-          day: "2-digit",
-          month: "short",
-          year: "numeric",
-        }),
-      },
-      ...activities,
-    ];
-    persistActivity(next);
-  }
-
-  function saveStaff(user: StaffUser): string | null {
-    const duplicateEmail = users.some(
-      (existing) =>
-        existing.email.toLowerCase() === user.email.toLowerCase() &&
-        existing.id !== user.id
-    );
-
-    if (duplicateEmail) {
-      return "A staff member with this email already exists.";
-    }
-
+  /** Add Staff → POST /api/users (emails an invitation). Edit Staff → PATCH /api/users/:id. */
+  async function saveStaff(user: StaffUser): Promise<string | null> {
     const previous = users.find((existing) => existing.id === user.id);
-    const exists = Boolean(previous);
+    const input = { name: user.name, email: user.email, phone: user.phone, role: user.role };
 
-    // Owner-only rules: the Owner role cannot be given away or taken from the Owner.
-    if (
-      (user.role === "Owner" && previous?.role !== "Owner") ||
-      (previous?.role === "Owner" && user.role !== "Owner")
-    ) {
-      return "The Owner role cannot be assigned or removed here.";
+    try {
+      if (previous) {
+        await updateStaff({ id: user.id, ...input }).unwrap();
+        if (previous.role !== user.role) {
+          logAudit(session?.name ?? "Unknown", "User role changed", `${user.name}: ${previous.role} → ${user.role}`);
+        }
+      } else {
+        await inviteStaff(input).unwrap();
+      }
+    } catch (error) {
+      return getApiErrorMessage(error);
     }
 
-    persistUsers(
-      exists
-        ? users.map((existing) =>
-          existing.id === user.id ? user : existing
-        )
-        : [...users, user]
-    );
-
-    // A new role means new permissions: end old sessions so they sign in again.
-    if (previous && previous.role !== user.role) {
-      revokeUserSessions(user.id);
-      addActivity(user.id, `Role changed from ${previous.role} to ${user.role}; sessions ended`);
-      logAudit(session?.name ?? "Unknown", "User role changed", `${user.name}: ${previous.role} → ${user.role}`);
-    } else {
-      addActivity(user.id, exists ? "Staff profile updated" : "Staff profile created");
-    }
     router.push("/dashboard/users");
     return null;
   }
 
-  function toggleStatus(user: StaffUser) {
+  /** Activate / Deactivate → PATCH /api/users/:id/status. */
+  async function toggleStatus(user: StaffUser) {
     // Protected: the Owner and your own account cannot be disabled.
     if (user.role === "Owner" || user.id === session?.userId) return;
 
-    const nextStatus =
-      user.status === "Active" ? "Disabled" : "Active";
+    const nextStatus = user.status === "Active" ? "Disabled" : "Active";
+    setActionError("");
 
-    // A disabled account is signed out everywhere at once.
-    if (nextStatus === "Disabled") revokeUserSessions(user.id);
-
-    persistUsers(
-      users.map((existing) =>
-        existing.id === user.id
-          ? { ...existing, status: nextStatus }
-          : existing
-      )
-    );
-    addActivity(user.id, `Account status changed to ${nextStatus}`);
-    logAudit(session?.name ?? "Unknown", "User status changed", `${user.name}: ${user.status} → ${nextStatus}`);
+    try {
+      await setStaffStatus({ id: user.id, status: nextStatus }).unwrap();
+      logAudit(session?.name ?? "Unknown", "User status changed", `${user.name}: ${user.status} → ${nextStatus}`);
+    } catch (error) {
+      setActionError(getApiErrorMessage(error));
+    }
   }
 
-  function forceSignOut(user: StaffUser) {
+  /** Sign out of all devices → POST /api/auth/users/:id/force-logout. */
+  async function forceSignOut(user: StaffUser) {
     if (user.id === session?.userId) return;
 
-    revokeUserSessions(user.id);
-    addActivity(user.id, `All sessions ended by ${session?.name ?? "the Owner"}`);
-    logAudit(session?.name ?? "Unknown", "Staff sessions ended", user.name);
+    try {
+      await forceLogout(user.id).unwrap();
+      logAudit(session?.name ?? "Unknown", "Staff sessions ended", user.name);
+    } catch {
+      // The details page reloads from the API, so it always shows the real state.
+    }
   }
 
-  const selectedUser = users.find((user) => user.id === id);
+  const selectedUser = details?.user ?? users.find((user) => user.id === id);
 
   if (view === "permissions") {
     return <RolePermissionsView />;
@@ -170,6 +124,9 @@ export default function UsersView({ view, id }: Props) {
   if (view === "new") {
     return <StaffForm onSave={saveStaff} />;
   }
+
+  // Wait for the staff list before deciding "not found".
+  if (isLoading) return null;
 
   if (view === "edit" || view === "details") {
     if (!selectedUser) {
@@ -202,8 +159,8 @@ export default function UsersView({ view, id }: Props) {
     return (
       <StaffDetails
         user={selectedUser}
-        activities={activities}
-        security={getStaffSecurity(selectedUser.id)}
+        activities={details?.activities ?? []}
+        security={details?.security ?? {}}
         isCurrentUser={selectedUser.id === session?.userId}
         onForceSignOut={() => forceSignOut(selectedUser)}
       />
@@ -357,6 +314,12 @@ export default function UsersView({ view, id }: Props) {
         </select>
       </div>
 
+      {(actionError || loadError) && (
+        <p role="alert" className="text-sm text-red-600">
+          {actionError || getApiErrorMessage(loadError)}
+        </p>
+      )}
+
       {filteredUsers.length === 0 ? (
         <EmptyState
           title="No staff members found"
@@ -427,10 +390,6 @@ export default function UsersView({ view, id }: Props) {
           new permissions apply at their next sign-in.
         </p>
       </div>
-
-      <p className="text-center text-xs text-[#919D92]">
-        Demo Staff Management — data saved in this browser only
-      </p>
     </div>
   );
 }

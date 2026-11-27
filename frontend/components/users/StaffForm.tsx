@@ -19,7 +19,7 @@ import { permissionList, rolePermissions } from "@/data/auth/permissions";
 
 type Props = {
   initialUser?: StaffUser;
-  onSave: (user: StaffUser) => string | null;
+  onSave: (user: StaffUser) => Promise<string | null>;
 };
 
 const inputClass =
@@ -41,9 +41,11 @@ export default function StaffForm({ initialUser, onSave }: Props) {
     initialUser?.role ?? "Cashier"
   );
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (saving) return;
     setError("");
 
     if (!name.trim() || !email.trim() || !role) {
@@ -52,7 +54,8 @@ export default function StaffForm({ initialUser, onSave }: Props) {
     }
 
     const user: StaffUser = {
-      id: initialUser?.id ?? crypto.randomUUID(),
+      // A new staff member gets their id from the API.
+      id: initialUser?.id ?? "",
       name: name.trim(),
       email: email.trim(),
       phone: phone.trim(),
@@ -61,8 +64,12 @@ export default function StaffForm({ initialUser, onSave }: Props) {
       status: initialUser?.status ?? "Active",
     };
 
-    const result = onSave(user);
-    if (result) setError(result);
+    setSaving(true);
+    const result = await onSave(user);
+    if (result) {
+      setError(result);
+      setSaving(false);
+    }
   }
 
   return (
@@ -192,9 +199,10 @@ export default function StaffForm({ initialUser, onSave }: Props) {
 
           <button
             type="submit"
+            disabled={saving}
             className="h-11 rounded-lg bg-[#1E5A3B] px-6 text-sm font-semibold text-white hover:bg-[#16482F]"
           >
-            {editing ? "Save Changes" : "Add Staff"}
+            {saving ? "Saving..." : editing ? "Save Changes" : "Add Staff"}
           </button>
         </div>
       </form>

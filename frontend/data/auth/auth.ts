@@ -18,6 +18,8 @@ export type AuthSession = {
   signedInAt: string;
   expiresAt: string;
   rememberDevice: boolean;
+  /** false → MFA is not set up yet; it is required for every role, so the dashboard sends them to /setup-mfa. */
+  mfaEnabled: boolean;
 };
 
 export type AuthStatus = "loading" | "signed-in" | "signed-out";
@@ -28,36 +30,13 @@ export type SignInResult =
   | { ok: true; mfaRequired: true; mfaToken: string }
   | { ok: false; error: string };
 
-/** Per-staff security record: last sign-in and the time all their sessions were ended. */
+/** Sign-in and session info of a staff member (GET /api/users/:id → security). */
 export type StaffSecurity = {
   lastSignInAt?: string;
+  /** Last time someone else (the Owner) ended all their sessions. */
   revokedAt?: string;
+  mfaEnabled?: boolean;
 };
-
-/*
- * Demo staff-security records, still used by the Users page until Module 2 is
- * connected to the API. They no longer affect real sign-in sessions.
- */
-const SECURITY_KEY = "agribusiness-demo-staff-security-v1";
-
-function loadSecurity(): Record<string, StaffSecurity> {
-  try {
-    const stored = localStorage.getItem(SECURITY_KEY);
-    return stored ? (JSON.parse(stored) as Record<string, StaffSecurity>) : {};
-  } catch {
-    return {};
-  }
-}
-
-export function getStaffSecurity(userId: string): StaffSecurity {
-  return loadSecurity()[userId] ?? {};
-}
-
-export function revokeUserSessions(userId: string) {
-  const all = loadSecurity();
-  all[userId] = { ...all[userId], revokedAt: new Date().toISOString() };
-  localStorage.setItem(SECURITY_KEY, JSON.stringify(all));
-}
 
 /** Only allow redirects back into the dashboard (prevents open redirects and sign-out loops). */
 export function getSafeRedirect(next: string | null) {

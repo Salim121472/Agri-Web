@@ -3,6 +3,12 @@
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { roles, type StaffRole } from "@/data/users/users";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
+import {
+  useGetStaffQuery,
+  useInviteStaffMutation,
+  useResendInvitationMutation,
+} from "@/redux/services/usersApi";
 
 type InvitationStatus = "Pending" | "Active";
 
@@ -12,44 +18,9 @@ type Invitation = {
   email: string;
   role: StaffRole;
   status: InvitationStatus;
+  /** Pending and the account is active: a new link can be sent. */
+  canResend: boolean;
 };
-
-const STORAGE_KEY = "agribusiness-demo-invitations-v1";
-
-const initialInvitations: Invitation[] = [
-  {
-    id: "invite-1",
-    name: "Sara Iqbal",
-    role: "Accountant",
-    email: "sara@agribusiness.pk",
-    status: "Pending",
-  },
-  {
-    id: "invite-2",
-    name: "Bilal Ahmed",
-    role: "Inventory Staff",
-    email: "bilal@agribusiness.pk",
-    status: "Active",
-  },
-  {
-    id: "invite-3",
-    name: "Usman Khan",
-    role: "Cashier",
-    email: "usman@agribusiness.pk",
-    status: "Active",
-  },
-];
-
-/** Saved invitations, or the demo list. Read in the browser only (see the users page). */
-function loadInvitations(): Invitation[] {
-  try {
-    const stored = sessionStorage.getItem(STORAGE_KEY);
-    const parsed: unknown = stored ? JSON.parse(stored) : null;
-    return Array.isArray(parsed) ? (parsed as Invitation[]) : initialInvitations;
-  } catch {
-    return initialInvitations;
-  }
-}
 
 const inputClass =
   "h-[34px] w-full rounded-[8px] border border-[#DCE3DB] bg-white px-3 text-[12px] text-[#1C2A20] outline-none focus:border-[#287B4B] focus:ring-2 focus:ring-[#287B4B]/10";
@@ -58,13 +29,47 @@ export default function InviteStaffView() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<StaffRole>("Cashier");
-  const [invitations, setInvitations] =
-    useState<Invitation[]>(loadInvitations);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  // GET /api/users — invited staff: "Pending" until they accept the invitation.
+  const { data: staff = [] } = useGetStaffQuery();
+  // POST /api/users — creates the account and emails the invitation link.
+  const [inviteStaff, { isLoading }] = useInviteStaffMutation();
+  // POST /api/users/:id/resend-invitation — new link; the old one stops working.
+  const [resendInvitation] = useResendInvitationMutation();
+  const [resendingId, setResendingId] = useState("");
+
+  const invitations: Invitation[] = staff
+    .filter((user) => user.role !== "Owner")
+    .map((user) => ({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      status: user.invitePending ? "Pending" : "Active",
+      canResend: Boolean(user.invitePending) && user.status === "Active",
+    }));
+
+  async function handleResend(invitation: Invitation) {
+    if (resendingId) return;
+    setError("");
+    setMessage("");
+    setResendingId(invitation.id);
+
+    try {
+      const result = await resendInvitation(invitation.id).unwrap();
+      setMessage(result.message);
+    } catch (apiError) {
+      setError(getApiErrorMessage(apiError));
+    } finally {
+      setResendingId("");
+    }
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isLoading) return;
     setError("");
     setMessage("");
 
@@ -76,35 +81,18 @@ export default function InviteStaffView() {
       return;
     }
 
-    if (
-      invitations.some(
-        (invite) => invite.email.toLowerCase() === cleanEmail
-      )
-    ) {
-      setError("An invitation already exists for this email.");
+    try {
+      await inviteStaff({ name: cleanName, email: cleanEmail, phone: "", role }).unwrap();
+    } catch (apiError) {
+      setError(getApiErrorMessage(apiError));
       return;
     }
-
-    const invitation: Invitation = {
-      id: crypto.randomUUID(),
-      name: cleanName,
-      email: cleanEmail,
-      role,
-      status: "Pending",
-    };
-
-    const next = [invitation, ...invitations];
-
-    setInvitations(next);
-    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(next));
 
     setName("");
     setEmail("");
     setRole("Cashier");
 
-    setMessage(
-      "Demo invitation saved as Pending. No email was sent."
-    );
+    setMessage(`Invitation sent to ${cleanEmail}. It is Pending until they choose a password.`);
   }
 
   return (
@@ -202,9 +190,10 @@ export default function InviteStaffView() {
         <div className="mt-[21px] flex flex-wrap items-center gap-[13px]">
           <button
             type="submit"
+            disabled={isLoading}
             className="inline-flex h-11 items-center gap-2 rounded-lg border border-[#1E5A3B] bg-white px-4 text-sm font-semibold text-[#1E5A3B] hover:bg-[#1E5A3B] hover:text-white cursor-pointer"
           >
-            Send invitation (demo)
+            {isLoading ? "Sending..." : "Send invitation"}
           </button>
 
           <Link
@@ -261,6 +250,17 @@ export default function InviteStaffView() {
                     >
                       {invitation.status}
                     </span>
+
+                    {invitation.canResend && (
+                      <button
+                        type="button"
+                        onClick={() => handleResend(invitation)}
+                        disabled={Boolean(resendingId)}
+                        className="ml-3 text-[11px] font-semibold text-[#1E5A3B] hover:underline disabled:opacity-60"
+                      >
+                        {resendingId === invitation.id ? "Sending..." : "Resend"}
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}

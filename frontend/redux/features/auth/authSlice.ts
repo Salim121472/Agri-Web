@@ -52,6 +52,11 @@ const authSlice = createSlice({
     setMfaToken: (state, action: PayloadAction<string | null>) => {
       state.mfaToken = action.payload;
     },
+
+    /** Called after POST /auth/mfa/enable (true) or /auth/mfa/disable (false). */
+    setMfaEnabled: (state, action: PayloadAction<boolean>) => {
+      if (state.session) state.session.mfaEnabled = action.payload;
+    },
   },
 });
 
@@ -60,6 +65,7 @@ export const {
   clearCredentials,
   setAuthLoading,
   setMfaToken,
+  setMfaEnabled,
 } = authSlice.actions;
 
 export default authSlice.reducer;

@@ -7,9 +7,16 @@ import type { AuthUser, RequestMeta as RequestMetaType } from './auth-user';
 export const IS_PUBLIC_KEY = 'isPublic';
 export const ROLES_KEY = 'roles';
 export const PERMISSIONS_KEY = 'permissions';
+export const ALLOW_WITHOUT_MFA_KEY = 'allowWithoutMfa';
 
 /** Route can be called without signing in (e.g. login, forgot password). */
 export const Public = () => SetMetadata(IS_PUBLIC_KEY, true);
+
+/**
+ * Signed-in route that also works before MFA is set up (e.g. MFA setup itself).
+ * Every other protected route needs MFA turned on, because MFA is required for every role.
+ */
+export const AllowWithoutMfa = () => SetMetadata(ALLOW_WITHOUT_MFA_KEY, true);
 
 /** Only these roles may call the route. Module 2 adds finer permissions. */
 export const Roles = (...roles: Role[]) => SetMetadata(ROLES_KEY, roles);

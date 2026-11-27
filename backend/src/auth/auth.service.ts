@@ -51,7 +51,7 @@ export class AuthService {
   ) {}
 
   /** The session object the frontend stores (same shape as AuthSession in the Next.js app). */
-  toClientSession(user: Pick<User, 'id' | 'name' | 'email' | 'role'>, issued: IssuedSession) {
+  toClientSession(user: Pick<User, 'id' | 'name' | 'email' | 'role' | 'mfaEnabled'>, issued: IssuedSession) {
     return {
       accessToken: issued.accessToken,
       accessTokenExpiresAt: issued.accessTokenExpiresAt.toISOString(),
@@ -63,6 +63,8 @@ export class AuthService {
         signedInAt: issued.session.createdAt.toISOString(),
         expiresAt: issued.session.expiresAt.toISOString(),
         rememberDevice: issued.session.rememberDevice,
+        /** false → the frontend sends the user to Set up MFA (required for every role). */
+        mfaEnabled: user.mfaEnabled,
       },
     };
   }
@@ -315,7 +317,7 @@ export class AuthService {
       role: roleLabels[user.role],
       emailVerified: Boolean(user.emailVerifiedAt),
       mfaEnabled: user.mfaEnabled,
-      mfaAvailable: AUTH.mfaRoles.includes(user.role),
+      mfaRequired: true,
       recoveryCodesLeft: user.mfaEnabled ? await this.mfa.remainingRecoveryCodes(user.id) : 0,
       lastLoginAt: user.lastLoginAt,
     };
