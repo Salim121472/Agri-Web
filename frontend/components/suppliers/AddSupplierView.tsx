@@ -11,7 +11,9 @@ import {
   type Supplier,
   type SupplierStatus,
 } from "@/data/suppliers/suppliers";
-import { useLocalStore } from "@/hooks/useLocalStore";
+import { useSupplierList } from "@/hooks/useSupplierList";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
+import { useCreateSupplierMutation, useUpdateSupplierMutation } from "@/redux/services/suppliersApi";
 
 const inputClass =
   "h-11 w-full rounded-lg border border-[#DCE4DC] bg-white px-3 text-sm outline-none focus:border-[#1E5A3B] focus:ring-2 focus:ring-[#1E5A3B]/10";
@@ -21,10 +23,17 @@ type Props = {
   supplierId?: string;
 };
 
+/**
+ * Add / edit supplier. New suppliers are saved with POST /api/suppliers (Module 8),
+ * suppliers in the database are edited with PATCH /api/suppliers/:id. Demo suppliers
+ * that exist only in the browser are still edited in the browser.
+ */
 export default function AddSupplierView({ supplierId }: Props) {
   const router = useRouter();
-  const suppliers = useLocalStore(supplierStore);
+  const { suppliers, apiIds, isLoading } = useSupplierList();
   const existing = suppliers.find((supplier) => supplier.id === supplierId);
+  const [createSupplier, { isLoading: creating }] = useCreateSupplierMutation();
+  const [updateSupplier, { isLoading: updating }] = useUpdateSupplierMutation();
 
   const [name, setName] = useState(existing?.name ?? "");
   const [phone, setPhone] = useState(existing?.phone ?? "");
@@ -34,6 +43,22 @@ export default function AddSupplierView({ supplierId }: Props) {
   const [openingPayable, setOpeningPayable] = useState(String(existing?.openingPayable ?? 0));
   const [status, setStatus] = useState<SupplierStatus>(existing?.status ?? "Active");
   const [error, setError] = useState("");
+
+  // The supplier list arrives from the API after the form opens: fill the form once it is there.
+  const [filledFor, setFilledFor] = useState(existing?.id ?? "");
+  if (existing && filledFor !== existing.id) {
+    setFilledFor(existing.id);
+    setName(existing.name);
+    setPhone(existing.phone);
+    setWhatsapp(existing.whatsapp ?? "");
+    setEmail(existing.email ?? "");
+    setAddress(existing.address ?? "");
+    setOpeningPayable(String(existing.openingPayable));
+    setStatus(existing.status);
+  }
+
+  // Wait for the list before saying "not found".
+  if (supplierId && !existing && isLoading) return null;
 
   if (supplierId && !existing) {
     return (
@@ -46,7 +71,7 @@ export default function AddSupplierView({ supplierId }: Props) {
     );
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
 
@@ -86,14 +111,34 @@ export default function AddSupplierView({ supplierId }: Props) {
       status,
     };
 
-    // Demo save. Replace with POST/PATCH /suppliers when the API is ready.
-    supplierStore.save(
-      existing
-        ? suppliers.map((supplier) => (supplier.id === saved.id ? saved : supplier))
-        : [...suppliers, saved]
-    );
+    // Demo supplier that exists only in the browser: edited in the browser as before.
+    if (existing && !apiIds.has(existing.id)) {
+      const local = supplierStore.load();
+      supplierStore.save(local.map((supplier) => (supplier.id === saved.id ? saved : supplier)));
+      router.push(`/dashboard/suppliers?view=details&id=${encodeURIComponent(saved.id)}`);
+      return;
+    }
 
-    router.push(`/dashboard/suppliers?view=details&id=${encodeURIComponent(saved.id)}`);
+    // "" clears WhatsApp, email or address in the database.
+    const body = {
+      name: saved.name,
+      phone: saved.phone,
+      whatsapp: saved.whatsapp ?? "",
+      email: saved.email ?? "",
+      address: saved.address ?? "",
+      openingPayable: saved.openingPayable,
+      status: saved.status,
+    };
+
+    try {
+      const result = existing
+        ? await updateSupplier({ id: existing.id, ...body }).unwrap()
+        : await createSupplier(body).unwrap();
+
+      router.push(`/dashboard/suppliers?view=details&id=${encodeURIComponent(result.id)}`);
+    } catch (saveError) {
+      setError(getApiErrorMessage(saveError));
+    }
   }
 
   const fields = [
@@ -163,7 +208,7 @@ export default function AddSupplierView({ supplierId }: Props) {
           >
             Cancel
           </Link>
-          <button type="submit" className="h-11 rounded-lg bg-[#1E5A3B] px-6 text-sm font-semibold text-white hover:bg-[#16482F]">
+          <button type="submit" disabled={creating || updating} className="h-11 rounded-lg bg-[#1E5A3B] px-6 text-sm font-semibold text-white hover:bg-[#16482F]">
             {existing ? "Save Changes" : "Add Supplier"}
           </button>
         </div>

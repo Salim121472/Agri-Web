@@ -370,6 +370,32 @@ model InventoryTransaction {
   @@index([type, reference])
 }
 
+// ─── Module 8: suppliers ─────────────────────────────────────────────────────
+
+/// A distributor or manufacturer that supplies the shop. Never deleted: deactivate instead,
+/// so purchase history (Module 9) and payments (Module 13) always keep their supplier.
+/// Totals, payable balance, last purchase and products supplied are calculated from
+/// purchases, supplier payments and supplier returns, never typed in.
+model Supplier {
+  id             String       @id @default(uuid())
+  /// Unique (also checked case-insensitively by the API).
+  name           String       @unique
+  /// Company / firm name, when different from the supplier name.
+  company        String?
+  phone          String
+  whatsapp       String?
+  /// Always saved in lowercase.
+  email          String?
+  address        String?
+  /// Amount already owed when the supplier was added to the system.
+  openingPayable Decimal      @default(0) @db.Decimal(12, 2)
+  status         RecordStatus @default(ACTIVE)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([status])
+}
+
 // ─── Module 24 (started here): business profile ──────────────────────────────
 
 /// Single row (id = 1). Module 24 adds the remaining business settings.

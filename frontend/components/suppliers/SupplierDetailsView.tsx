@@ -14,6 +14,7 @@ import {
 import { supplierPaymentStore } from "@/data/payments/supplierPayments";
 import { formatDate } from "@/lib/format";
 import { useSuppliers } from "@/hooks/useSuppliers";
+import { useSupplierList } from "@/hooks/useSupplierList";
 import { useLocalStore } from "@/hooks/useLocalStore";
 import { useProducts } from "@/hooks/useProducts";
 import { useAuthSession } from "@/hooks/useAuthSession";
@@ -26,6 +27,10 @@ export default function SupplierDetailsView({ supplierId }: { supplierId: string
   const payments = useLocalStore(supplierPaymentStore);
   const products = useProducts();
   const { can } = useAuthSession();
+  const { isLoading } = useSupplierList();
+
+  // Wait for the supplier list from the API before saying "not found".
+  if (!supplier && isLoading) return null;
 
   if (!supplier) {
     return (

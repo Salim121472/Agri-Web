@@ -14,16 +14,27 @@ import { formatDate } from "@/lib/format";
 import { useInventory } from "@/hooks/useInventory";
 import { useProducts } from "@/hooks/useProducts";
 import { useAuthSession } from "@/hooks/useAuthSession";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
+import { useGetBatchesQuery } from "@/redux/services/batchesApi";
+import { useCreateAdjustmentMutation } from "@/redux/services/inventoryApi";
 
 const inputClass =
   "h-10 w-full rounded-lg border border-[#DCE4DC] bg-white px-3 text-sm text-[#1D2B22] outline-none focus:border-[#1E5A3B] focus:ring-2 focus:ring-[#1E5A3B]/10";
 
-/** Damaged, expired and count-correction stock changes. Each one becomes a ledger movement. */
+/**
+ * Damaged, expired and count-correction stock changes. Each one becomes a ledger movement.
+ * Batches saved in the database are adjusted with POST /api/inventory/adjustments (Module 7).
+ * Batches that exist only in the browser (from purchases received before Module 9 is
+ * connected) are still adjusted in the browser ledger.
+ */
 export default function StockAdjustmentView() {
   const router = useRouter();
   const inventory = useInventory();
   const products = useProducts();
-  const { session } = useAuthSession();
+  const { session, can } = useAuthSession();
+  const [createAdjustment, { isLoading }] = useCreateAdjustmentMutation();
+  // Same cached list useInventory() loads, so no extra request.
+  const { data: apiBatches } = useGetBatchesQuery(undefined, { skip: !can("inventory.view") });
 
   const [productId, setProductId] = useState("");
   const [batchId, setBatchId] = useState("");
@@ -40,9 +51,22 @@ export default function StockAdjustmentView() {
   const canAdd = type === "Stock count correction" || type === "Other";
   const change = (canAdd && direction === "add" ? 1 : -1) * (Number(quantity) || 0);
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
+
+    if (apiBatches?.some((item) => item.id === batchId)) {
+      try {
+        // The API checks the rules, saves the signed-in user and creates the ADJ- reference.
+        await createAdjustment({ batchId, type, quantity: change, reason: reason.trim() }).unwrap();
+      } catch (saveError) {
+        setError(getApiErrorMessage(saveError));
+        return;
+      }
+
+      router.push("/dashboard/inventory?view=adjustments");
+      return;
+    }
 
     const result = recordAdjustment({
       batchId,
@@ -183,7 +207,7 @@ export default function StockAdjustmentView() {
         {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
 
         <div className="flex flex-wrap gap-3">
-          <button type="submit" className="h-10 rounded-lg bg-[#1E5A3B] px-5 text-xs font-semibold text-white hover:bg-[#174A31]">
+          <button type="submit" disabled={isLoading} className="h-10 rounded-lg bg-[#1E5A3B] px-5 text-xs font-semibold text-white hover:bg-[#174A31]">
             Record adjustment
           </button>
           <Link href="/dashboard/inventory?view=adjustments" className="inline-flex h-10 items-center rounded-lg border border-[#DCE4DC] px-5 text-xs font-semibold">

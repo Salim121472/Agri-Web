@@ -13,10 +13,12 @@ import { AccessTokenGuard } from './common/guards/access-token.guard';
 import { PermissionsGuard } from './common/guards/permissions.guard';
 import { RolesGuard } from './common/guards/roles.guard';
 import { validateEnv } from './config/env.validation';
+import { InventoryModule } from './inventory/inventory.module';
 import { MailModule } from './mail/mail.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { ProductsModule } from './products/products.module';
 import { SecurityEventsModule } from './security-events/security-events.module';
+import { SuppliersModule } from './suppliers/suppliers.module';
 import { UsersModule } from './users/users.module';
 
 @Module({
@@ -58,6 +60,12 @@ import { UsersModule } from './users/users.module';
 
     // Module 6
     BatchesModule,
+
+    // Module 7
+    InventoryModule,
+
+    // Module 8
+    SuppliersModule,
   ],
   controllers: [AppController],
   providers: [
