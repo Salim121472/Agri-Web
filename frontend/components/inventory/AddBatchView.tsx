@@ -5,7 +5,6 @@ import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 
 import {
-  addOpeningBatch,
   getExpiryStatus,
   isBatchNumberTaken,
   todayISO,
@@ -15,6 +14,8 @@ import { useInventory } from "@/hooks/useInventory";
 import { useLocalStore } from "@/hooks/useLocalStore";
 import { useProducts } from "@/hooks/useProducts";
 import { useAuthSession } from "@/hooks/useAuthSession";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
+import { useCreateOpeningBatchMutation } from "@/redux/services/batchesApi";
 
 const inputClass =
   "h-10 w-full rounded-lg border border-[#DCE4DC] bg-white px-3 text-sm text-[#1D2B22] outline-none focus:border-[#1E5A3B] focus:ring-2 focus:ring-[#1E5A3B]/10";
@@ -22,13 +23,15 @@ const inputClass =
 /**
  * Opening stock: batches that were already in the shop before the system was used.
  * New stock from suppliers must be entered as a purchase and received instead.
+ * Saved with POST /api/batches (Module 6): the API creates the batch and its opening stock entry.
  */
 export default function AddBatchView() {
   const router = useRouter();
   const inventory = useInventory();
   const products = useProducts();
   const suppliers = useLocalStore(supplierStore);
-  const { session, can } = useAuthSession();
+  const { can } = useAuthSession();
+  const [createOpeningBatch, { isLoading }] = useCreateOpeningBatchMutation();
 
   const [productId, setProductId] = useState("");
   const [supplierId, setSupplierId] = useState("");
@@ -52,24 +55,29 @@ export default function AddBatchView() {
           ? "Expiring soon — FEFO will sell this batch before later ones."
           : "Valid batch. It becomes sellable as soon as it is saved.";
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
 
-    const result = addOpeningBatch({
-      productId,
-      supplierId: supplierId || null,
-      batchNumber,
-      manufacturingDate,
-      expiryDate,
-      quantity: Number(quantity),
-      // Roles without cost access record the product's current cost.
-      unitCost: canSeeCost ? Number(unitCost) : selectedProduct?.costPrice ?? 0,
-      recordedBy: session?.name ?? "Unknown",
-    });
+    if (!selectedProduct) {
+      setError("Select a product.");
+      return;
+    }
 
-    if ("error" in result) {
-      setError(result.error);
+    try {
+      // The supplier is not sent yet: the API links batches to suppliers once Module 8 is connected.
+      // The signed-in user is saved as "recorded by" by the API.
+      await createOpeningBatch({
+        productId,
+        batchNumber: batchNumber.trim(),
+        manufacturingDate: manufacturingDate || undefined,
+        expiryDate,
+        quantity: Number(quantity),
+        // Roles without cost access do not send it: the API records the product's current cost.
+        unitCost: canSeeCost ? Number(unitCost) : undefined,
+      }).unwrap();
+    } catch (saveError) {
+      setError(getApiErrorMessage(saveError));
       return;
     }
 
@@ -158,7 +166,7 @@ export default function AddBatchView() {
         {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
 
         <div className="flex flex-wrap gap-3">
-          <button type="submit" className="h-10 rounded-lg bg-[#1E5A3B] px-5 text-xs font-semibold text-white hover:bg-[#174A31]">
+          <button type="submit" disabled={isLoading} className="h-10 rounded-lg bg-[#1E5A3B] px-5 text-xs font-semibold text-white hover:bg-[#174A31]">
             Save batch to stock
           </button>
           <Link href="/dashboard/inventory?view=batches" className="inline-flex h-10 items-center rounded-lg border border-[#DCE4DC] px-5 text-xs font-semibold">
