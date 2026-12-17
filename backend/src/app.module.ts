@@ -6,6 +6,7 @@ import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 
 import { AppController } from './app.controller';
 import { AuthModule } from './auth/auth.module';
+import { BatchesModule } from './batches/batches.module';
 import { BrandsModule } from './brands/brands.module';
 import { CategoriesModule } from './categories/categories.module';
 import { AccessTokenGuard } from './common/guards/access-token.guard';
@@ -54,6 +55,9 @@ import { UsersModule } from './users/users.module';
 
     // Module 5
     ProductsModule,
+
+    // Module 6
+    BatchesModule,
   ],
   controllers: [AppController],
   providers: [

@@ -59,6 +59,9 @@ model User {
   authTokens     AuthToken[]
   recoveryCodes  MfaRecoveryCode[]
   securityEvents SecurityEvent[]
+
+  /// Module 6: stock movements this user recorded.
+  inventoryTransactions InventoryTransaction[]
 }
 
 // ─── Module 1: sessions, one-time tokens, MFA recovery codes ─────────────────
@@ -279,6 +282,10 @@ model Product {
 
   images ProductImage[]
 
+  /// Module 6: stock batches and their stock movements.
+  batches               ProductBatch[]
+  inventoryTransactions InventoryTransaction[]
+
   @@index([categoryId])
   @@index([brandId])
   @@index([manufacturerId])
@@ -296,6 +303,71 @@ model ProductImage {
   createdAt DateTime @default(now())
 
   @@index([productId, sortOrder])
+}
+
+// ─── Module 6: batches & expiry ──────────────────────────────────────────────
+
+/// One batch (lot) of a product, with its own expiry date and cost. A product can have
+/// many active batches. Never deleted: its stock movements must always keep their batch.
+/// The quantity is not stored here: it is the sum of the batch's InventoryTransaction rows.
+model ProductBatch {
+  id                String    @id @default(uuid())
+  productId         String
+  product           Product   @relation(fields: [productId], references: [id], onDelete: Restrict)
+  /// As printed on the pack, e.g. "B-2026-114". Unique per product (also checked case-insensitively).
+  batchNumber       String
+  manufacturingDate DateTime? @db.Date
+  expiryDate        DateTime  @db.Date
+  /// Day the batch came into the shop.
+  receivedDate      DateTime  @db.Date
+  /// Purchase cost of one unit in this batch. Only roles with "products.cost" can see it.
+  unitCost          Decimal   @default(0) @db.Decimal(12, 2)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  transactions InventoryTransaction[]
+
+  @@unique([productId, batchNumber])
+  @@index([productId, expiryDate])
+  @@index([expiryDate])
+}
+
+/// Why stock changed. Module 6 writes OPENING_STOCK; the other types are used by
+/// Modules 7 (adjustments), 9 (purchases), 11 (sales) and 14 (returns).
+enum InventoryTransactionType {
+  OPENING_STOCK
+  PURCHASE
+  PURCHASE_RETURN
+  SALE
+  SALE_CANCELLED
+  CUSTOMER_RETURN
+  DAMAGED
+  EXPIRED
+  STOCK_COUNT_CORRECTION
+  OTHER
+}
+
+/// The stock ledger: every stock change is one row, never edited or deleted.
+/// Batch stock = sum of quantity for that batch. Product stock = sum over its non-expired batches.
+model InventoryTransaction {
+  id           String                   @id @default(uuid())
+  type         InventoryTransactionType
+  productId    String
+  product      Product                  @relation(fields: [productId], references: [id], onDelete: Restrict)
+  batchId      String
+  batch        ProductBatch             @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  /// Positive = stock in, negative = stock out.
+  quantity     Int
+  /// e.g. "OPEN-0001". Several rows can share one reference (one purchase with many lines).
+  reference    String
+  reason       String?
+  recordedById String?
+  recordedBy   User?                    @relation(fields: [recordedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime                 @default(now())
+
+  @@index([batchId])
+  @@index([productId, createdAt])
+  @@index([type, reference])
 }
 
 // ─── Module 24 (started here): business profile ──────────────────────────────
