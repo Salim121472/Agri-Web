@@ -303,9 +303,9 @@ export class BatchesService {
       productPack: batch.product.packSize,
       productSku: batch.product.sku,
       batchNumber: batch.batchNumber,
-      // Linked by Suppliers (Module 8) and Purchasing (Module 9). Opening stock has none.
-      supplierId: null,
-      purchaseId: null,
+      // Set when the batch came from a received purchase (Module 9). Opening stock has none.
+      supplierId: batch.supplierId,
+      purchaseId: batch.purchaseId,
       ...(batch.manufacturingDate ? { manufacturingDate: this.isoFromDate(batch.manufacturingDate) } : {}),
       expiryDate: this.isoFromDate(batch.expiryDate),
       receivedDate: this.isoFromDate(batch.receivedDate),

@@ -7,7 +7,6 @@ import PageHeader from "@/components/ui/PageHeader";
 import StatusBadge from "@/components/ui/StatusBadge";
 import { formatSupplierCurrency } from "@/data/suppliers/suppliers";
 import {
-  purchaseStore,
   getPurchaseTotal,
   getPaymentStatus,
 } from "@/data/purchases/purchases";
@@ -15,6 +14,7 @@ import { supplierPaymentStore } from "@/data/payments/supplierPayments";
 import { formatDate } from "@/lib/format";
 import { useSuppliers } from "@/hooks/useSuppliers";
 import { useSupplierList } from "@/hooks/useSupplierList";
+import { usePurchaseList } from "@/hooks/usePurchaseList";
 import { useLocalStore } from "@/hooks/useLocalStore";
 import { useProducts } from "@/hooks/useProducts";
 import { useAuthSession } from "@/hooks/useAuthSession";
@@ -23,7 +23,7 @@ const statusTones = { Draft: "warning", Received: "success", Cancelled: "neutral
 
 export default function SupplierDetailsView({ supplierId }: { supplierId: string }) {
   const supplier = useSuppliers().find((item) => item.id === supplierId);
-  const purchases = useLocalStore(purchaseStore);
+  const { purchases } = usePurchaseList();
   const payments = useLocalStore(supplierPaymentStore);
   const products = useProducts();
   const { can } = useAuthSession();

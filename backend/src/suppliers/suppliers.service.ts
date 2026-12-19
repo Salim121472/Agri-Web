@@ -3,6 +3,7 @@ import { ConflictException, Injectable, NotFoundException } from '@nestjs/common
 import type { RecordStatus } from '../generated/prisma/enums';
 import { Prisma, type Supplier } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { purchaseBalanceDue, purchasePaymentStatus, purchaseTotal } from '../purchases/purchase-totals';
 import type {
   CreateSupplierDto,
   ListSuppliersQuery,
@@ -17,6 +18,24 @@ const toLabel = (status: RecordStatus): SupplierStatusLabel => (status === 'ACTI
 /** "" (cleared in the form) and undefined (not sent) both become null for a new supplier. */
 const optional = (value: string | undefined) => value || null;
 
+/** Module 9: a supplier's received purchases, totalled. */
+type SupplierSummary = {
+  purchaseCount: number;
+  totalPurchases: number;
+  /** Still owed on received invoices (total − amount paid on the invoice). */
+  unpaidOnInvoices: number;
+  lastPurchase: string | null;
+  productIds: string[];
+};
+
+const EMPTY_SUMMARY: SupplierSummary = {
+  purchaseCount: 0,
+  totalPurchases: 0,
+  unpaidOnInvoices: 0,
+  lastPurchase: null,
+  productIds: [],
+};
+
 /**
  * Module 8 — Supplier Management.
  *
@@ -24,9 +43,8 @@ const optional = (value: string | undefined) => value || null;
  *   always keep their supplier (historical records stay available).
  * - Supplier names are unique, ignoring upper / lower case.
  * - The summary (purchase count, total purchases, payable, last purchase, products
- *   supplied) is calculated, never typed in. Until Purchasing (Module 9), Supplier
- *   Payments (Module 13) and Supplier Returns (Module 14) exist, it is the opening
- *   payable with no purchases; those modules add their records here.
+ *   supplied) is calculated, never typed in. Received purchases (Module 9) are counted;
+ *   Supplier Payments (Module 13) and Supplier Returns (Module 14) add their records here later.
  */
 @Injectable()
 export class SuppliersService {
@@ -55,16 +73,36 @@ export class SuppliersService {
       orderBy: { name: 'asc' },
     });
 
-    return suppliers.map((supplier) => this.toClient(supplier));
+    const summaries = await this.summaries(suppliers.map((supplier) => supplier.id));
+    return suppliers.map((supplier) => this.toClient(supplier, summaries.get(supplier.id)));
   }
 
   /** One supplier with its summary and purchase history. */
   async details(id: string) {
     const supplier = await this.findOrFail(id);
+    const summaries = await this.summaries([id]);
+
+    // Received purchases from this supplier, newest first (Module 9).
+    const purchases = await this.prisma.purchase.findMany({
+      where: { supplierId: id, status: 'RECEIVED' },
+      include: { items: { select: { quantity: true, unitCost: true } } },
+      orderBy: [{ invoiceDate: 'desc' }, { purchaseNumber: 'desc' }],
+    });
+
     return {
-      ...this.toClient(supplier),
-      // Received purchases from this supplier, newest first (filled by Module 9).
-      purchases: [],
+      ...this.toClient(supplier, summaries.get(id)),
+      purchases: purchases.map((purchase) => ({
+        id: purchase.id,
+        purchaseNumber: purchase.purchaseNumber,
+        invoiceDate: purchase.invoiceDate.toISOString().slice(0, 10),
+        supplierInvoice: purchase.supplierInvoice,
+        ...(purchase.receivedDate ? { receivedDate: purchase.receivedDate.toISOString().slice(0, 10) } : {}),
+        itemCount: purchase.items.length,
+        total: purchaseTotal(purchase),
+        paidAmount: Number(purchase.paidAmount),
+        balanceDue: purchaseBalanceDue(purchase),
+        paymentStatus: purchasePaymentStatus(purchase),
+      })),
     };
   }
 
@@ -112,20 +150,20 @@ export class SuppliersService {
       }),
     );
 
-    return this.toClient(supplier);
+    return this.toClient(supplier, (await this.summaries([id])).get(id));
   }
 
   /** Deactivating keeps all history; the supplier is only hidden from new purchases. */
   async setStatus(id: string, dto: UpdateSupplierStatusDto) {
     await this.findOrFail(id);
     const supplier = await this.prisma.supplier.update({ where: { id }, data: { status: toStatus(dto.status) } });
-    return this.toClient(supplier);
+    return this.toClient(supplier, (await this.summaries([id])).get(id));
   }
 
   // ─── Helpers ─────────────────────────────────────────────────────────────
 
   /** The shape the frontend uses (Supplier + SupplierSummary in data/suppliers/suppliers.ts). */
-  private toClient(supplier: Supplier) {
+  private toClient(supplier: Supplier, summary: SupplierSummary = EMPTY_SUMMARY) {
     const openingPayable = Number(supplier.openingPayable);
 
     return {
@@ -139,18 +177,55 @@ export class SuppliersService {
       openingPayable,
       status: toLabel(supplier.status),
 
-      // Summary. Purchases (Module 9), payments (Module 13) and returns (Module 14) are added later.
-      purchaseCount: 0,
-      totalPurchases: 0,
+      // Summary from received purchases (Module 9). Payments (Module 13) and returns (Module 14) are added later.
+      purchaseCount: summary.purchaseCount,
+      totalPurchases: summary.totalPurchases,
       /** What the shop owes: opening payable + unpaid purchases − payments − return credits. */
-      payable: openingPayable,
-      lastPurchase: null as string | null,
+      payable: Math.round((openingPayable + summary.unpaidOnInvoices) * 100) / 100,
+      lastPurchase: summary.lastPurchase,
       /** Product ids received from this supplier. */
-      productIds: [] as string[],
+      productIds: summary.productIds,
 
       createdAt: supplier.createdAt.toISOString(),
       updatedAt: supplier.updatedAt.toISOString(),
     };
+  }
+
+  /** Module 9: received purchases per supplier — count, total, unpaid, last invoice date and products. */
+  private async summaries(supplierIds: string[]) {
+    const result = new Map<string, SupplierSummary>();
+    if (supplierIds.length === 0) return result;
+
+    const purchases = await this.prisma.purchase.findMany({
+      where: { supplierId: { in: supplierIds }, status: 'RECEIVED' },
+      select: {
+        supplierId: true,
+        invoiceDate: true,
+        discount: true,
+        additionalCosts: true,
+        paidAmount: true,
+        items: { select: { productId: true, quantity: true, unitCost: true } },
+      },
+    });
+
+    const productSets = new Map<string, Set<string>>();
+    for (const purchase of purchases) {
+      const summary = result.get(purchase.supplierId) ?? { ...EMPTY_SUMMARY, productIds: [] };
+      const products = productSets.get(purchase.supplierId) ?? new Set<string>();
+      const invoiceDate = purchase.invoiceDate.toISOString().slice(0, 10);
+
+      summary.purchaseCount += 1;
+      summary.totalPurchases = Math.round((summary.totalPurchases + purchaseTotal(purchase)) * 100) / 100;
+      summary.unpaidOnInvoices = Math.round((summary.unpaidOnInvoices + purchaseBalanceDue(purchase)) * 100) / 100;
+      if (!summary.lastPurchase || invoiceDate > summary.lastPurchase) summary.lastPurchase = invoiceDate;
+      for (const item of purchase.items) products.add(item.productId);
+
+      result.set(purchase.supplierId, summary);
+      productSets.set(purchase.supplierId, products);
+    }
+
+    for (const [supplierId, products] of productSets) result.get(supplierId)!.productIds = [...products];
+    return result;
   }
 
   private async findOrFail(id: string) {

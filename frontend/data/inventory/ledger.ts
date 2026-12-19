@@ -66,40 +66,17 @@ export type InventoryStore = {
 /** Batches within this many days of expiry are "Expiring". */
 export const EXPIRY_WARNING_DAYS = 60;
 
-const seedBatches: Batch[] = [
-  { id: "b-001", productId: "1", batchNumber: "B-2026-114", supplierId: "1", purchaseId: null, expiryDate: "2026-12-30", receivedDate: "2026-06-10", unitCost: 1100 },
-  { id: "b-002", productId: "1", batchNumber: "B-2026-119", supplierId: "1", purchaseId: null, expiryDate: "2028-12-15", receivedDate: "2026-08-02", unitCost: 1100 },
-  { id: "b-003", productId: "2", batchNumber: "B-2026-210", supplierId: "1", purchaseId: null, expiryDate: "2028-03-12", receivedDate: "2026-08-02", unitCost: 1650 },
-  { id: "b-004", productId: "3", batchNumber: "B-2026-088", supplierId: "2", purchaseId: "pur-240", expiryDate: "2027-01-10", receivedDate: "2026-10-05", unitCost: 800 },
-  { id: "b-005", productId: "4", batchNumber: "B-2026-044", supplierId: "1", purchaseId: null, expiryDate: "2028-06-30", receivedDate: "2026-07-15", unitCost: 3800 },
-  { id: "b-006", productId: "4", batchNumber: "B-2026-051", supplierId: "2", purchaseId: "pur-240", expiryDate: "2028-08-30", receivedDate: "2026-10-05", unitCost: 3800 },
-  { id: "b-007", productId: "5", batchNumber: "B-2025-412", supplierId: "3", purchaseId: null, expiryDate: "2026-09-10", receivedDate: "2025-11-20", unitCost: 900 },
-  { id: "b-008", productId: "6", batchNumber: "B-2026-302", supplierId: "3", purchaseId: null, expiryDate: "2028-02-15", receivedDate: "2026-07-01", unitCost: 1400 },
-];
+/**
+ * Browser-saved stock ledger. Empty: real batches and stock movements come from the database
+ * (GET /api/batches, Module 6 and GET /api/inventory/movements, Module 7).
+ * The demo batches and opening stock were removed.
+ */
+const seedBatches: Batch[] = [];
 
-const opening = (n: number, batch: Batch, quantity: number): StockMovement => ({
-  id: `m-open-${n}`,
-  date: "2026-10-01",
-  productId: batch.productId,
-  batchId: batch.id,
-  type: "Opening stock",
-  quantity,
-  reference: `OPEN-${String(n).padStart(4, "0")}`,
-});
-
-const seedMovements: StockMovement[] = [
-  opening(1, seedBatches[0], 20),
-  opening(2, seedBatches[1], 109),
-  opening(3, seedBatches[2], 44),
-  opening(4, seedBatches[4], 50),
-  opening(5, seedBatches[6], 6),
-  opening(6, seedBatches[7], 36),
-  { id: "m-pur-1", date: "2026-10-05", productId: "3", batchId: "b-004", type: "Purchase", quantity: 12, reference: "PUR-000240" },
-  { id: "m-pur-2", date: "2026-10-05", productId: "4", batchId: "b-006", type: "Purchase", quantity: 35, reference: "PUR-000240" },
-];
+const seedMovements: StockMovement[] = [];
 
 export const inventoryStore = createLocalStore<InventoryStore>(
-  "agribusiness-demo-inventory-v1",
+  "agribusiness-demo-inventory-v2",
   { batches: seedBatches, movements: seedMovements },
   (value) =>
     typeof value === "object" &&

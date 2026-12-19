@@ -26,17 +26,17 @@ export type Supplier = {
   status: SupplierStatus;
 };
 
-export const initialSuppliers: Supplier[] = [
-  { id: "1", name: "ABC Agro Chemicals", phone: "0300 1234567", email: "sales@abcagro.pk", address: "Industrial Area, Lahore", openingPayable: 120000, status: "Active" },
-  { id: "2", name: "FarmChem Distributors", phone: "0312 5544332", openingPayable: 0, status: "Active" },
-  { id: "3", name: "Nutrimax", phone: "0333 0982112", openingPayable: 86000, status: "Active" },
-];
+/**
+ * Browser-saved suppliers. Empty: real suppliers come from the database (GET /api/suppliers, Module 8).
+ * The demo suppliers were removed.
+ */
+export const initialSuppliers: Supplier[] = [];
 
 /** @deprecated Fixed demo list. Use supplierStore / useSuppliers() for live data. */
 export const suppliers = initialSuppliers;
 
 export const supplierStore = createLocalStore<Supplier[]>(
-  "agribusiness-demo-suppliers-v2",
+  "agribusiness-demo-suppliers-v3",
   initialSuppliers,
   Array.isArray
 );

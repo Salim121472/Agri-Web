@@ -6,7 +6,6 @@ import { BookOpen, Printer } from "lucide-react";
 
 import PageHeader from "@/components/ui/PageHeader";
 import {
-  creditStore,
   getCustomerStatement,
   recordCustomerPayment,
   formatLedgerCurrency,
@@ -14,10 +13,10 @@ import {
   type MoneyMethod,
 } from "@/data/credit-ledger/creditLedger";
 import { useBusinessSettings } from "@/hooks/useBusinessSettings";
-import { saleStore } from "@/data/sales/sales";
 import { formatDate } from "@/lib/format";
 import { useCustomers } from "@/hooks/useBusinessData";
-import { useLocalStore } from "@/hooks/useLocalStore";
+import { useSaleList } from "@/hooks/useSaleList";
+import { useCreditEntries } from "@/hooks/useCreditEntries";
 import { useAuthSession } from "@/hooks/useAuthSession";
 
 const inputClass =
@@ -25,8 +24,9 @@ const inputClass =
 
 export default function CreditLedgerView({ customerId }: { customerId?: string }) {
   const customers = useCustomers();
-  const entries = useLocalStore(creditStore);
-  const sales = useLocalStore(saleStore);
+  // Browser ledger + credit sales saved in the database (Module 11), and every sale for the receipt links.
+  const entries = useCreditEntries();
+  const { sales } = useSaleList();
   // Invoice number → sale, so each credit sale opens its own receipt.
   const saleIds = new Map(sales.map((sale) => [sale.invoiceNumber, sale.id]));
   const settings = useBusinessSettings();
@@ -61,7 +61,7 @@ export default function CreditLedgerView({ customerId }: { customerId?: string }
       invoiceNumber: invoice,
       note,
       recordedBy: session?.name ?? "Unknown",
-    });
+    }, entries);
 
     if ("error" in result) return setError(result.error);
 

@@ -9,6 +9,7 @@ import { AuthModule } from './auth/auth.module';
 import { BatchesModule } from './batches/batches.module';
 import { BrandsModule } from './brands/brands.module';
 import { CategoriesModule } from './categories/categories.module';
+import { CustomersModule } from './customers/customers.module';
 import { AccessTokenGuard } from './common/guards/access-token.guard';
 import { PermissionsGuard } from './common/guards/permissions.guard';
 import { RolesGuard } from './common/guards/roles.guard';
@@ -17,6 +18,8 @@ import { InventoryModule } from './inventory/inventory.module';
 import { MailModule } from './mail/mail.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { ProductsModule } from './products/products.module';
+import { PurchasesModule } from './purchases/purchases.module';
+import { SalesModule } from './sales/sales.module';
 import { SecurityEventsModule } from './security-events/security-events.module';
 import { SuppliersModule } from './suppliers/suppliers.module';
 import { UsersModule } from './users/users.module';
@@ -66,6 +69,15 @@ import { UsersModule } from './users/users.module';
 
     // Module 8
     SuppliersModule,
+
+    // Module 9
+    PurchasesModule,
+
+    // Module 10
+    CustomersModule,
+
+    // Module 11
+    SalesModule,
   ],
   controllers: [AppController],
   providers: [

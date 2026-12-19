@@ -62,6 +62,15 @@ model User {
 
   /// Module 6: stock movements this user recorded.
   inventoryTransactions InventoryTransaction[]
+
+  /// Module 9: purchases this user created, received or cancelled.
+  purchasesCreated   Purchase[] @relation("PurchaseCreatedBy")
+  purchasesReceived  Purchase[] @relation("PurchaseReceivedBy")
+  purchasesCancelled Purchase[] @relation("PurchaseCancelledBy")
+
+  /// Module 11: sales this user completed (cashier) or cancelled.
+  salesMade      Sale[] @relation("SaleCashier")
+  salesCancelled Sale[] @relation("SaleCancelledBy")
 }
 
 // ─── Module 1: sessions, one-time tokens, MFA recovery codes ─────────────────
@@ -286,6 +295,12 @@ model Product {
   batches               ProductBatch[]
   inventoryTransactions InventoryTransaction[]
 
+  /// Module 9: purchase lines for this product.
+  purchaseItems PurchaseItem[]
+
+  /// Module 11: sale lines for this product.
+  saleItems SaleItem[]
+
   @@index([categoryId])
   @@index([brandId])
   @@index([manufacturerId])
@@ -322,14 +337,25 @@ model ProductBatch {
   receivedDate      DateTime  @db.Date
   /// Purchase cost of one unit in this batch. Only roles with "products.cost" can see it.
   unitCost          Decimal   @default(0) @db.Decimal(12, 2)
+  /// Module 9: the supplier and purchase this batch was received from. Empty for opening stock.
+  supplierId        String?
+  supplier          Supplier? @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  purchaseId        String?
+  purchase          Purchase? @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
   transactions InventoryTransaction[]
+  /// Module 9: the purchase line that created this batch.
+  purchaseItem PurchaseItem?
+  /// Module 11: units sold from this batch.
+  saleAllocations SaleItemBatch[]
 
   @@unique([productId, batchNumber])
   @@index([productId, expiryDate])
   @@index([expiryDate])
+  @@index([supplierId])
+  @@index([purchaseId])
 }
 
 /// Why stock changed. Module 6 writes OPENING_STOCK; the other types are used by
@@ -393,7 +419,216 @@ model Supplier {
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
+  /// Module 9: purchases from this supplier and the batches received from them.
+  purchases Purchase[]
+  batches   ProductBatch[]
+
   @@index([status])
+}
+
+// ─── Module 9: purchasing ────────────────────────────────────────────────────
+
+/// Draft = saved, no stock yet. Received = stock added (batches + PURCHASE rows). Cancelled = draft that was dropped.
+enum PurchaseStatus {
+  DRAFT
+  RECEIVED
+  CANCELLED
+}
+
+/// How money was paid. Module 9 uses it for the amount paid on the invoice; Module 13 can reuse it.
+enum PaymentMethod {
+  CASH
+  BANK
+  CARD
+}
+
+/// One supplier invoice. Never deleted: a draft is cancelled instead, and a received purchase
+/// is reversed by a supplier return (Module 14), so stock history always stays complete.
+/// Subtotal, total and payment status are calculated from the lines, never stored.
+model Purchase {
+  id                   String         @id @default(uuid())
+  /// e.g. "PUR-000001". Given by the API.
+  purchaseNumber       String         @unique
+  supplierId           String
+  supplier             Supplier       @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  invoiceDate          DateTime       @db.Date
+  /// The supplier's own invoice number. Unique per supplier among purchases that are not cancelled (checked by the API).
+  supplierInvoice      String
+  status               PurchaseStatus @default(DRAFT)
+  discount             Decimal        @default(0) @db.Decimal(12, 2)
+  /// Freight, loading and other costs on the invoice.
+  additionalCosts      Decimal        @default(0) @db.Decimal(12, 2)
+  /// Paid to the supplier when the invoice was recorded. Later payments come from Module 13.
+  paidAmount           Decimal        @default(0) @db.Decimal(12, 2)
+  /// How paidAmount was paid. Empty when nothing was paid.
+  paymentMethod        PaymentMethod?
+  notes                String?
+  /// Supplier invoice image or PDF (file URL; file storage is added later).
+  invoiceAttachmentUrl String?
+  receivedDate         DateTime?      @db.Date
+  createdById          String?
+  createdBy            User?          @relation("PurchaseCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  receivedById         String?
+  receivedBy           User?          @relation("PurchaseReceivedBy", fields: [receivedById], references: [id], onDelete: SetNull)
+  receivedAt           DateTime?
+  cancelledById        String?
+  cancelledBy          User?          @relation("PurchaseCancelledBy", fields: [cancelledById], references: [id], onDelete: SetNull)
+  cancelledAt          DateTime?
+  cancelReason         String?
+  createdAt            DateTime       @default(now())
+  updatedAt            DateTime       @updatedAt
+
+  items   PurchaseItem[]
+  batches ProductBatch[]
+
+  @@index([supplierId, invoiceDate])
+  @@index([status, invoiceDate])
+}
+
+/// One line of a purchase: a product, quantity, unit cost and the batch details read from the pack.
+/// When the purchase is received, the line gets its own new batch (batchId).
+model PurchaseItem {
+  id                String        @id @default(uuid())
+  purchaseId        String
+  purchase          Purchase      @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  productId         String
+  product           Product       @relation(fields: [productId], references: [id], onDelete: Restrict)
+  /// Whole units of the product's pack.
+  quantity          Int
+  unitCost          Decimal       @db.Decimal(12, 2)
+  batchNumber       String
+  manufacturingDate DateTime?     @db.Date
+  expiryDate        DateTime      @db.Date
+  /// Line order on the invoice.
+  sortOrder         Int           @default(0)
+  /// The batch created when the purchase was received. Empty while the purchase is a draft.
+  batchId           String?       @unique
+  batch             ProductBatch? @relation(fields: [batchId], references: [id], onDelete: Restrict)
+
+  @@index([purchaseId, sortOrder])
+  @@index([productId])
+}
+
+// ─── Module 10: customers ────────────────────────────────────────────────────
+
+/// A farmer, business or regular customer of the shop. Never deleted: deactivate instead,
+/// so sales (Module 11) and the credit ledger (Module 12) always keep their customer.
+/// Walk-in sales have no customer record; credit sales must use a real customer.
+/// Total purchases, last purchase and outstanding balance are calculated from sales and
+/// the credit ledger, never typed in.
+model Customer {
+  id              String       @id @default(uuid())
+  name            String
+  /// As typed, e.g. "0300 1234567".
+  phone           String
+  /// Digits only (spaces, +, ( ) and - removed), so the same number is never saved twice.
+  phoneNormalized String       @unique
+  /// Village / area.
+  area            String
+  /// Always saved in lowercase.
+  email           String?
+  address         String?
+  /// Maximum unpaid credit (udhaar) allowed. 0 = no credit.
+  creditLimit     Decimal      @default(0) @db.Decimal(12, 2)
+  status          RecordStatus @default(ACTIVE)
+  notes           String?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  /// Module 11: sales to this customer.
+  sales Sale[]
+
+  @@index([status])
+  @@index([name])
+  @@index([area])
+}
+
+// ─── Module 11: POS & sales ──────────────────────────────────────────────────
+
+enum SaleStatus {
+  COMPLETED
+  CANCELLED
+}
+
+/// How a sale was paid. CREDIT = udhaar: part or all of the total goes to the customer's credit ledger.
+enum SalePaymentMethod {
+  CASH
+  BANK
+  CARD
+  CREDIT
+}
+
+/// One POS sale (invoice). Never deleted: cancelling writes SALE_CANCELLED rows that put
+/// the stock back on the same batches. Subtotal, total and cost are calculated from the
+/// lines, never stored.
+model Sale {
+  id            String            @id @default(uuid())
+  /// e.g. "INV-000001". Given by the API.
+  invoiceNumber String            @unique
+  /// Shop's local date of the sale.
+  saleDate      DateTime          @db.Date
+  /// Empty for a walk-in sale. Credit sales always have a customer.
+  customerId    String?
+  customer      Customer?         @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  /// Customer name at the time of sale ("Walk-in customer" when there is none).
+  customerName  String
+  discount      Decimal           @default(0) @db.Decimal(12, 2)
+  paymentMethod SalePaymentMethod
+  /// Money taken at the counter. Cash / bank / card sales: the whole total.
+  /// Credit sales: the part paid now; the rest goes to the credit ledger (Module 12).
+  paidAmount    Decimal           @db.Decimal(12, 2)
+  /// Credit sales only: when the rest should be paid.
+  dueDate       DateTime?         @db.Date
+  status        SaleStatus        @default(COMPLETED)
+  notes         String?
+  cashierId     String?
+  cashier       User?             @relation("SaleCashier", fields: [cashierId], references: [id], onDelete: SetNull)
+  cancelledById String?
+  cancelledBy   User?             @relation("SaleCancelledBy", fields: [cancelledById], references: [id], onDelete: SetNull)
+  cancelledAt   DateTime?
+  cancelReason  String?
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  items SaleItem[]
+
+  @@index([saleDate])
+  @@index([customerId, saleDate])
+  @@index([status, saleDate])
+}
+
+/// One product line of a sale. The price is the product's selling price at the time of sale.
+model SaleItem {
+  id          String   @id @default(uuid())
+  saleId      String
+  sale        Sale     @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  productId   String
+  product     Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
+  /// Product name and pack at the time of sale, as printed on the receipt.
+  productName String
+  quantity    Int
+  unitPrice   Decimal  @db.Decimal(12, 2)
+  /// Line order on the receipt.
+  sortOrder   Int      @default(0)
+
+  allocations SaleItemBatch[]
+
+  @@index([saleId, sortOrder])
+  @@index([productId])
+}
+
+/// Which batches a sale line took its units from (FEFO), and their unit cost (for profit).
+model SaleItemBatch {
+  id         String       @id @default(uuid())
+  saleItemId String
+  saleItem   SaleItem     @relation(fields: [saleItemId], references: [id], onDelete: Cascade)
+  batchId    String
+  batch      ProductBatch @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  quantity   Int
+  unitCost   Decimal      @db.Decimal(12, 2)
+
+  @@index([saleItemId])
+  @@index([batchId])
 }
 
 // ─── Module 24 (started here): business profile ──────────────────────────────

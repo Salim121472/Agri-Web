@@ -16,11 +16,10 @@ import {
   type BatchRow,
   type ExpiryStatus,
 } from "@/data/inventory/ledger";
-import { purchaseStore } from "@/data/purchases/purchases";
-import { supplierStore } from "@/data/suppliers/suppliers";
 import { formatDate } from "@/lib/format";
 import { useInventory } from "@/hooks/useInventory";
-import { useLocalStore } from "@/hooks/useLocalStore";
+import { usePurchaseList } from "@/hooks/usePurchaseList";
+import { useSupplierList } from "@/hooks/useSupplierList";
 import { useProducts } from "@/hooks/useProducts";
 import { useAuthSession } from "@/hooks/useAuthSession";
 
@@ -33,8 +32,8 @@ const statusTones: Record<ExpiryStatus, "success" | "warning" | "danger"> = {
 export default function BatchesExpiryView() {
   const inventory = useInventory();
   const products = useProducts();
-  const purchases = useLocalStore(purchaseStore);
-  const suppliers = useLocalStore(supplierStore);
+  const { purchases } = usePurchaseList();
+  const { suppliers } = useSupplierList();
   const { can } = useAuthSession();
 
   const [status, setStatus] = useState<"All" | ExpiryStatus>("All");

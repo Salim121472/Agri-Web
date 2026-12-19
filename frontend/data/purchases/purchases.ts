@@ -49,58 +49,14 @@ export type Purchase = {
   receivedDate?: string;
 };
 
-const initialPurchases: Purchase[] = [
-  {
-    id: "pur-241",
-    purchaseNumber: "PUR-000241",
-    supplierId: "1",
-    invoiceDate: "2026-10-07",
-    supplierInvoice: "AG-8821",
-    status: "Draft",
-    discount: 0,
-    additionalCosts: 0,
-    paidAmount: 0,
-    items: [
-      { id: "i1", productId: "1", quantity: 20, unitCost: 1100, batchNumber: "B-2027-001", expiryDate: "2028-11-30" },
-      { id: "i2", productId: "2", quantity: 15, unitCost: 1650, batchNumber: "B-2027-002", expiryDate: "2028-03-12" },
-      { id: "i3", productId: "4", quantity: 10, unitCost: 3800, batchNumber: "B-2027-003", expiryDate: "2028-06-30" },
-    ],
-  },
-  {
-    id: "pur-240",
-    purchaseNumber: "PUR-000240",
-    supplierId: "2",
-    invoiceDate: "2026-10-05",
-    supplierInvoice: "FC-3310",
-    status: "Received",
-    receivedDate: "2026-10-05",
-    discount: 0,
-    additionalCosts: 0,
-    paidAmount: 142600,
-    items: [
-      { id: "i1", productId: "3", quantity: 12, unitCost: 800, batchNumber: "B-2026-088", expiryDate: "2027-01-10" },
-      { id: "i2", productId: "4", quantity: 35, unitCost: 3800, batchNumber: "B-2026-051", expiryDate: "2028-08-30" },
-    ],
-  },
-  {
-    id: "pur-239",
-    purchaseNumber: "PUR-000239",
-    supplierId: "3",
-    invoiceDate: "2026-10-03",
-    supplierInvoice: "NM-1107",
-    status: "Draft",
-    discount: 0,
-    additionalCosts: 0,
-    paidAmount: 0,
-    items: [
-      { id: "i1", productId: "5", quantity: 30, unitCost: 900, batchNumber: "B-2026-301", expiryDate: "2028-01-10" },
-      { id: "i2", productId: "6", quantity: 10, unitCost: 1400, batchNumber: "B-2026-305", expiryDate: "2028-02-15" },
-    ],
-  },
-];
+/**
+ * Browser-saved purchases. Empty: real purchases come from the database (GET /api/purchases, Module 9).
+ * The demo purchases were removed.
+ */
+const initialPurchases: Purchase[] = [];
 
 export const purchaseStore = createLocalStore<Purchase[]>(
-  "agribusiness-demo-purchases-v2",
+  "agribusiness-demo-purchases-v3",
   initialPurchases,
   Array.isArray
 );

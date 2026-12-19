@@ -6,16 +6,16 @@ import { useRouter } from "next/navigation";
 import { Minus, Plus, ScanBarcode, Search, ShoppingCart, Trash2 } from "lucide-react";
 
 import {
-  completeSale,
   salePaymentMethods,
   formatSaleCurrency,
   type SalePaymentMethod,
 } from "@/data/sales/sales";
-import { customerStore } from "@/data/customers/customers";
-import { creditStore, getCustomerBalance } from "@/data/credit-ledger/creditLedger";
-import { useLocalStore } from "@/hooks/useLocalStore";
+import { getCustomerBalance } from "@/data/credit-ledger/creditLedger";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
 import { useProducts } from "@/hooks/useProducts";
-import { useAuthSession } from "@/hooks/useAuthSession";
+import { useCustomerList } from "@/hooks/useCustomerList";
+import { useCreditEntries } from "@/hooks/useCreditEntries";
+import { useCreateSaleMutation } from "@/redux/services/salesApi";
 
 type CartLine = { productId: string; quantity: number };
 
@@ -25,9 +25,11 @@ const inputClass =
 export default function POSView() {
   const router = useRouter();
   const products = useProducts().filter((product) => product.isActive);
-  const customers = useLocalStore(customerStore).filter((customer) => customer.status === "Active");
-  const creditEntries = useLocalStore(creditStore);
-  const { session } = useAuthSession();
+  // Sales are saved in the database (Module 11), so only customers saved in the database (Module 10) can be chosen.
+  const { customers: customerList, apiIds: customerApiIds } = useCustomerList();
+  const customers = customerList.filter((customer) => customer.status === "Active" && customerApiIds.has(customer.id));
+  const creditEntries = useCreditEntries();
+  const [createSale, { isLoading: isSaving }] = useCreateSaleMutation();
 
   const [search, setSearch] = useState("");
   const [scan, setScan] = useState("");
@@ -96,26 +98,24 @@ export default function POSView() {
     setScan("");
   }
 
-  function handleComplete() {
+  /** POST /api/sales: the API takes the stock (FEFO), checks credit and gives the invoice number. */
+  async function handleComplete() {
     setError("");
 
-    const result = completeSale({
-      customer,
-      lines: lines.map((line) => ({
-        productId: line.productId,
-        name: `${line.product.name} ${line.product.pack}`,
-        quantity: line.quantity,
-        unitPrice: line.product.price,
-      })),
-      discount: Number(discount) || 0,
-      paymentMethod: method,
-      paidNow: Number(paidNow) || 0,
-      dueDate,
-      cashier: session?.name ?? "Unknown",
-    });
+    const isCredit = method === "Credit";
+    try {
+      const sale = await createSale({
+        customerId: customer?.id,
+        lines: lines.map((line) => ({ productId: line.productId, quantity: line.quantity })),
+        discount: Number(discount) || 0,
+        paymentMethod: method,
+        ...(isCredit ? { paidNow: Number(paidNow) || 0, dueDate: dueDate || undefined } : {}),
+      }).unwrap();
 
-    if ("error" in result) return setError(result.error);
-    router.push(`/dashboard/pos?view=complete&id=${encodeURIComponent(result.sale.id)}`);
+      router.push(`/dashboard/pos?view=complete&id=${encodeURIComponent(sale.id)}`);
+    } catch (saleError) {
+      setError(getApiErrorMessage(saleError));
+    }
   }
 
   return (
@@ -258,7 +258,7 @@ export default function POSView() {
 
           {error && <p role="alert" className="rounded-lg bg-[#FBE7E5] p-3 text-xs text-[#BB3934]">{error}</p>}
 
-          <button type="button" disabled={lines.length === 0} onClick={handleComplete} className="h-12 w-full rounded-lg bg-[#1E5A3B] text-sm font-semibold text-white hover:bg-[#174A31] disabled:opacity-50">
+          <button type="button" disabled={lines.length === 0 || isSaving} onClick={handleComplete} className="h-12 w-full rounded-lg bg-[#1E5A3B] text-sm font-semibold text-white hover:bg-[#174A31] disabled:opacity-50">
             Complete sale
           </button>
         </section>

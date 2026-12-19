@@ -6,14 +6,19 @@ import { ArrowLeft, Pencil, Users } from "lucide-react";
 import PageHeader from "@/components/ui/PageHeader";
 import StatusBadge from "@/components/ui/StatusBadge";
 import { formatCustomerCurrency } from "@/data/customers/customers";
-import { saleStore, getSaleTotal } from "@/data/sales/sales";
+import { getSaleTotal } from "@/data/sales/sales";
 import { formatDate } from "@/lib/format";
 import { useCustomers } from "@/hooks/useBusinessData";
-import { useLocalStore } from "@/hooks/useLocalStore";
+import { useCustomerList } from "@/hooks/useCustomerList";
+import { useSaleList } from "@/hooks/useSaleList";
 
 export default function CustomerDetailsView({ customerId }: { customerId: string }) {
   const customer = useCustomers().find((item) => item.id === customerId);
-  const sales = useLocalStore(saleStore).filter((sale) => sale.customerId === customerId);
+  const sales = useSaleList().sales.filter((sale) => sale.customerId === customerId);
+  const { isLoading } = useCustomerList();
+
+  // Wait for the customer list from the API before saying "not found".
+  if (!customer && isLoading) return null;
 
   if (!customer) {
     return (

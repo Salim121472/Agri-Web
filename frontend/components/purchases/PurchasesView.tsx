@@ -6,7 +6,6 @@ import { ArrowLeft, Pencil, PackageCheck, XCircle } from "lucide-react";
 
 import StatusBadge from "@/components/ui/StatusBadge";
 import {
-  purchaseStore,
   receivePurchase,
   cancelPurchase,
   getPurchaseSubtotal,
@@ -14,19 +13,25 @@ import {
   getPaymentStatus,
   formatPurchaseCurrency,
 } from "@/data/purchases/purchases";
-import { supplierStore } from "@/data/suppliers/suppliers";
 import { getBatchBalance } from "@/data/inventory/ledger";
+import { logAudit } from "@/data/audit-logs/auditLogs";
 import { formatDate } from "@/lib/format";
-import { useLocalStore } from "@/hooks/useLocalStore";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
 import { useInventory } from "@/hooks/useInventory";
 import { useProducts } from "@/hooks/useProducts";
 import { useAuthSession } from "@/hooks/useAuthSession";
+import { usePurchaseList } from "@/hooks/usePurchaseList";
+import { useSupplierList } from "@/hooks/useSupplierList";
+import { useCancelPurchaseMutation, useReceivePurchaseMutation } from "@/redux/services/purchasesApi";
 
 const statusTones = { Draft: "warning", Received: "success", Cancelled: "neutral" } as const;
 
 export default function PurchasesView({ purchaseId }: { purchaseId: string }) {
-  const purchases = useLocalStore(purchaseStore);
-  const suppliers = useLocalStore(supplierStore);
+  // Purchases and suppliers from the API (Modules 9 and 8), then the browser-saved demo records.
+  const { purchases, apiIds, isLoading } = usePurchaseList();
+  const { suppliers } = useSupplierList();
+  const [receiveOnApi, { isLoading: isReceiving }] = useReceivePurchaseMutation();
+  const [cancelOnApi, { isLoading: isCancelling }] = useCancelPurchaseMutation();
   const inventory = useInventory();
   const products = useProducts();
   const { session } = useAuthSession();
@@ -34,6 +39,10 @@ export default function PurchasesView({ purchaseId }: { purchaseId: string }) {
   const [message, setMessage] = useState("");
 
   const purchase = purchases.find((item) => item.id === purchaseId);
+  const isBusy = isReceiving || isCancelling;
+
+  // Wait for the purchase list from the API before saying "not found".
+  if (!purchase && isLoading) return null;
 
   if (!purchase) {
     return (
@@ -51,18 +60,47 @@ export default function PurchasesView({ purchaseId }: { purchaseId: string }) {
   // Batches created when this purchase was received.
   const receivedBatches = inventory.batches.filter((batch) => batch.purchaseId === purchase.id);
 
-  function handleReceive() {
+  async function handleReceive() {
     setError("");
-    const result = receivePurchase(purchaseId, session?.name ?? "Unknown");
-    if (result) return setError(result);
-    setMessage("Stock received. Batches were created and stock was added to inventory.");
+    setMessage("");
+
+    // Demo purchase that exists only in the browser: received in the browser as before.
+    if (!apiIds.has(purchaseId)) {
+      const result = receivePurchase(purchaseId, session?.name ?? "Unknown");
+      if (result) return setError(result);
+      setMessage("Stock received. Batches were created and stock was added to inventory.");
+      return;
+    }
+
+    // Saved in the database: the API creates the batches and the stock movements.
+    try {
+      const received = await receiveOnApi(purchaseId).unwrap();
+      logAudit(session?.name ?? "Unknown", "Purchase received", `${received.purchaseNumber}: ${received.items.length} batches added to stock`);
+      setMessage("Stock received. Batches were created and stock was added to inventory.");
+    } catch (receiveError) {
+      setError(getApiErrorMessage(receiveError));
+    }
   }
 
-  function handleCancel() {
+  async function handleCancel() {
     setError("");
-    const result = cancelPurchase(purchaseId, session?.name ?? "Unknown");
-    if (result) return setError(result);
-    setMessage("Draft cancelled. No stock or payable was recorded.");
+    setMessage("");
+
+    // Demo purchase that exists only in the browser: cancelled in the browser as before.
+    if (!apiIds.has(purchaseId)) {
+      const result = cancelPurchase(purchaseId, session?.name ?? "Unknown");
+      if (result) return setError(result);
+      setMessage("Draft cancelled. No stock or payable was recorded.");
+      return;
+    }
+
+    try {
+      const cancelled = await cancelOnApi({ id: purchaseId }).unwrap();
+      logAudit(session?.name ?? "Unknown", "Purchase cancelled", cancelled.purchaseNumber);
+      setMessage("Draft cancelled. No stock or payable was recorded.");
+    } catch (cancelError) {
+      setError(getApiErrorMessage(cancelError));
+    }
   }
 
   return (
@@ -97,13 +135,13 @@ export default function PurchasesView({ purchaseId }: { purchaseId: string }) {
             Receive it when the goods arrive. Each line becomes a batch, stock goes up, and the unpaid amount is added to the supplier payable.
           </p>
           <div className="mt-4 flex flex-wrap gap-3">
-            <button type="button" onClick={handleReceive} className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#1E5A3B] px-5 text-xs font-semibold text-white">
+            <button type="button" onClick={handleReceive} disabled={isBusy} className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#1E5A3B] px-5 text-xs font-semibold text-white">
               <PackageCheck size={16} /> Receive stock
             </button>
             <Link href={`/dashboard/purchases?view=edit&id=${encodeURIComponent(purchase.id)}`} className="inline-flex h-10 items-center gap-2 rounded-lg border border-[#DCE4DC] bg-white px-5 text-xs font-semibold text-[#1E5A3B]">
               <Pencil size={15} /> Edit draft
             </Link>
-            <button type="button" onClick={handleCancel} className="inline-flex h-10 items-center gap-2 rounded-lg border border-[#E7C2BD] bg-white px-5 text-xs font-semibold text-[#A34E45]">
+            <button type="button" onClick={handleCancel} disabled={isBusy} className="inline-flex h-10 items-center gap-2 rounded-lg border border-[#E7C2BD] bg-white px-5 text-xs font-semibold text-[#A34E45]">
               <XCircle size={15} /> Cancel draft
             </button>
           </div>

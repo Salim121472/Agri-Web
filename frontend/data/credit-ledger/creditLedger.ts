@@ -101,10 +101,18 @@ export type CustomerPaymentInput = {
   recordedBy: string;
 };
 
-/** Records a (partial) payment from a customer. Returns an error or the payment reference. */
-export function recordCustomerPayment(input: CustomerPaymentInput): { error: string } | { reference: string } {
+/**
+ * Records a (partial) payment from a customer. Returns an error or the payment reference.
+ * `allEntries` (optional): every ledger entry the screen shows, including credit sales saved in
+ * the database (see useCreditEntries), so the balance check sees them. The payment itself is
+ * still saved in the browser ledger until Module 12 is on the API.
+ */
+export function recordCustomerPayment(
+  input: CustomerPaymentInput,
+  allEntries?: CreditEntry[]
+): { error: string } | { reference: string } {
   const entries = creditStore.load();
-  const balance = getCustomerBalance(input.customerId, entries);
+  const balance = getCustomerBalance(input.customerId, allEntries ?? entries);
 
   if (!input.customerId) return { error: "Select a customer." };
   if (!Number.isFinite(input.amount) || input.amount <= 0) return { error: "Enter an amount above zero." };
@@ -113,7 +121,7 @@ export function recordCustomerPayment(input: CustomerPaymentInput): { error: str
     return { error: `Payment is more than the outstanding balance (Rs. ${balance.toLocaleString("en-PK")}).` };
   }
 
-  const reference = nextPaymentReference(entries);
+  const reference = nextPaymentReference(allEntries ?? entries);
 
   creditStore.save([
     ...entries,

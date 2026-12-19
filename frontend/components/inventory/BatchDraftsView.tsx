@@ -2,9 +2,8 @@
 
 import Link from "next/link";
 
-import { purchaseStore } from "@/data/purchases/purchases";
 import { formatDate } from "@/lib/format";
-import { useLocalStore } from "@/hooks/useLocalStore";
+import { usePurchaseList } from "@/hooks/usePurchaseList";
 import { useProducts } from "@/hooks/useProducts";
 
 /**
@@ -12,7 +11,7 @@ import { useProducts } from "@/hooks/useProducts";
  * they become batches when the purchase is received.
  */
 export default function BatchDraftsView() {
-  const purchases = useLocalStore(purchaseStore);
+  const { purchases } = usePurchaseList();
   const products = useProducts();
 
   const lines = purchases

@@ -1,10 +1,6 @@
 import { useMemo, useSyncExternalStore } from "react";
 
-import { saleStore } from "@/data/sales/sales";
-import { creditStore, getCustomerBalance, getNextDueDate } from "@/data/credit-ledger/creditLedger";
-import { customerStore } from "@/data/customers/customers";
-import { supplierStore } from "@/data/suppliers/suppliers";
-import { purchaseStore } from "@/data/purchases/purchases";
+import { getCustomerBalance, getNextDueDate } from "@/data/credit-ledger/creditLedger";
 import { expenseStore } from "@/data/expenses/expenses";
 import { initialSupplierPayments, supplierPaymentStore } from "@/data/payments/supplierPayments";
 import { getCashTransactions } from "@/data/payments/cashManagement";
@@ -16,6 +12,11 @@ import { formatCurrency } from "@/lib/format";
 import { useProducts } from "@/hooks/useProducts";
 import { useInventory } from "@/hooks/useInventory";
 import { useSuppliers } from "@/hooks/useSuppliers";
+import { useSupplierList } from "@/hooks/useSupplierList";
+import { usePurchaseList } from "@/hooks/usePurchaseList";
+import { useCustomerList } from "@/hooks/useCustomerList";
+import { useSaleList } from "@/hooks/useSaleList";
+import { useCreditEntries } from "@/hooks/useCreditEntries";
 import { orderStore } from "@/data/orders/orders";
 import { returnStore } from "@/data/returns/returns";
 import { getLongestExpiryWindow } from "@/data/settings/businessSettings";
@@ -28,9 +29,11 @@ import {
 
 /** Customers with live totals from sales and the credit ledger. */
 export function useCustomers() {
-  const customers = useLocalStore(customerStore);
-  const sales = useLocalStore(saleStore);
-  const entries = useLocalStore(creditStore);
+  // Customer records from the API (Module 10), then the browser-saved demo customers.
+  const { customers } = useCustomerList();
+  // Sales from the API (Module 11), then the browser-saved demo sales.
+  const { sales } = useSaleList();
+  const entries = useCreditEntries();
 
   return useMemo(
     () =>
@@ -52,12 +55,13 @@ export function useCustomers() {
 
 /** Every money record (in and out), built from the source documents. */
 export function useCashTransactions() {
-  const sales = useLocalStore(saleStore);
-  const creditEntries = useLocalStore(creditStore);
-  const customers = useLocalStore(customerStore);
-  const suppliers = useLocalStore(supplierStore);
+  // Sales from the API (Module 11), then the browser-saved demo sales.
+  const { sales } = useSaleList();
+  const creditEntries = useCreditEntries();
+  const { customers } = useCustomerList();
+  const { suppliers } = useSupplierList();
   const newSupplierPayments = useLocalStore(supplierPaymentStore);
-  const purchases = useLocalStore(purchaseStore);
+  const { purchases } = usePurchaseList();
   const expenses = useLocalStore(expenseStore);
   const returns = useLocalStore(returnStore);
 
@@ -79,7 +83,8 @@ export function useCashTransactions() {
 
 /** Dashboard figures, all calculated from real records (Module 16). */
 export function useDashboardMetrics() {
-  const sales = useLocalStore(saleStore);
+  // Sales from the API (Module 11), then the browser-saved demo sales.
+  const { sales } = useSaleList();
   const products = useProducts();
   const inventory = useInventory();
   const customers = useCustomers();

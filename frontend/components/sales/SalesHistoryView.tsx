@@ -7,17 +7,21 @@ import { ArrowLeft, Printer, Search } from "lucide-react";
 import SaleReceipt from "./SaleReceipt";
 import StatusBadge from "@/components/ui/StatusBadge";
 import {
-  saleStore,
   cancelSale,
   getSaleTotal,
   formatSaleCurrency,
 } from "@/data/sales/sales";
+import { logAudit } from "@/data/audit-logs/auditLogs";
 import { formatDate } from "@/lib/format";
-import { useLocalStore } from "@/hooks/useLocalStore";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
 import { useAuthSession } from "@/hooks/useAuthSession";
+import { useSaleList } from "@/hooks/useSaleList";
+import { useCancelSaleMutation } from "@/redux/services/salesApi";
 
 export default function SalesHistoryView({ saleId }: { saleId?: string }) {
-  const sales = useLocalStore(saleStore);
+  // Sales from the API (Module 11), then the browser-saved demo sales.
+  const { sales, apiIds, isLoading } = useSaleList();
+  const [cancelOnApi, { isLoading: isCancelling }] = useCancelSaleMutation();
   const { session, can } = useAuthSession();
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("All");
@@ -26,7 +30,29 @@ export default function SalesHistoryView({ saleId }: { saleId?: string }) {
 
   const selected = sales.find((sale) => sale.id === saleId);
 
+  /** Database sale: POST /api/sales/:id/cancel. Demo sale: cancelled in the browser as before. */
+  async function handleCancel(id: string) {
+    setError("");
+
+    if (!apiIds.has(id)) {
+      const result = cancelSale(id, reason, session?.name ?? "Unknown");
+      setError(result ?? "");
+      return;
+    }
+
+    if (reason.trim().length < 5) return setError("Please enter a clear cancellation reason.");
+    try {
+      const cancelled = await cancelOnApi({ id, reason: reason.trim() }).unwrap();
+      logAudit(session?.name ?? "Unknown", "Sale cancelled", `${cancelled.invoiceNumber} (${formatSaleCurrency(cancelled.total)}): ${reason.trim()}`);
+    } catch (cancelError) {
+      setError(getApiErrorMessage(cancelError));
+    }
+  }
+
   if (saleId) {
+    // Wait for the sales from the API before saying "not found".
+    if (!selected && isLoading) return null;
+
     if (!selected) {
       return (
         <div className="space-y-4">
@@ -72,10 +98,8 @@ export default function SalesHistoryView({ saleId }: { saleId?: string }) {
             {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
             <button
               type="button"
-              onClick={() => {
-                const result = cancelSale(selected.id, reason, session?.name ?? "Unknown");
-                setError(result ?? "");
-              }}
+              disabled={isCancelling}
+              onClick={() => handleCancel(selected.id)}
               className="h-10 rounded-lg bg-[#A34E45] px-4 text-xs font-semibold text-white"
             >
               Cancel sale

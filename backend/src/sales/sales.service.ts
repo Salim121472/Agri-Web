@@ -1,0 +1,406 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+
+import { BatchesService } from '../batches/batches.service';
+import type { AuthUser } from '../common/auth-user';
+import type { SalePaymentMethod, SaleStatus } from '../generated/prisma/enums';
+import { Prisma } from '../generated/prisma/client';
+import { PrismaService } from '../prisma/prisma.service';
+import { hasPermission } from '../users/permissions';
+import type {
+  CancelSaleDto,
+  CreateSaleDto,
+  ListSalesQuery,
+  SalePaymentMethodLabel,
+  SaleStatusLabel,
+} from './dto/sales.dto';
+import { roundMoney, saleCost, saleCreditAmount, saleSubtotal, saleTotal } from './sale-totals';
+
+const METHOD_TO_DB: Record<SalePaymentMethodLabel, SalePaymentMethod> = {
+  Cash: 'CASH',
+  Bank: 'BANK',
+  Card: 'CARD',
+  Credit: 'CREDIT',
+};
+const METHOD_LABELS: Record<SalePaymentMethod, SalePaymentMethodLabel> = {
+  CASH: 'Cash',
+  BANK: 'Bank',
+  CARD: 'Card',
+  CREDIT: 'Credit',
+};
+const STATUS_TO_DB: Record<SaleStatusLabel, SaleStatus> = { Completed: 'COMPLETED', Cancelled: 'CANCELLED' };
+const STATUS_LABELS: Record<SaleStatus, SaleStatusLabel> = { COMPLETED: 'Completed', CANCELLED: 'Cancelled' };
+
+/** Same text as WALK_IN in the frontend (data/customers/customers.ts). */
+export const WALK_IN = 'Walk-in customer';
+
+const DEFAULT_LIST_LIMIT = 500;
+
+/** One sale at a time: invoice numbers never clash and two counters can never sell the same units. */
+const SALES_LOCK = 'pos-sales-module-11';
+
+/** Everything a sale response shows, loaded in one query. */
+const saleInclude = {
+  items: {
+    orderBy: { sortOrder: 'asc' },
+    include: {
+      product: { select: { sku: true, packSize: true, unit: true } },
+      allocations: { include: { batch: { select: { batchNumber: true, expiryDate: true } } } },
+    },
+  },
+  customer: { select: { phone: true, area: true } },
+  cashier: { select: { name: true } },
+  cancelledBy: { select: { name: true } },
+} satisfies Prisma.SaleInclude;
+
+type SaleRecord = Prisma.SaleGetPayload<{ include: typeof saleInclude }>;
+
+/**
+ * Module 11 — POS & Sales.
+ *
+ * - Prices come from the product in the database; the cashier cannot change them.
+ *   A discount on the whole sale covers price reductions.
+ * - Completing a sale takes the stock at once from non-expired batches in FEFO order
+ *   (earliest expiry first) and writes one SALE row per batch in the stock ledger.
+ *   Expired batches are never sold, and a quantity above sellable stock is refused.
+ * - Credit (udhaar) sales need a real, active customer and must stay within the
+ *   customer's credit limit. The unpaid part is what the credit ledger (Module 12) collects.
+ * - Sales are never deleted. Cancelling (needs "sales.cancel") puts the stock back on the
+ *   same batches with SALE_CANCELLED rows, and the credit amount no longer counts.
+ * - Subtotal, total, cost and profit are calculated from the lines, never stored.
+ *   Batch costs and profit are shown only to roles with "products.cost".
+ */
+@Injectable()
+export class SalesService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly batches: BatchesService,
+  ) {}
+
+  // ─── Read ────────────────────────────────────────────────────────────────
+
+  /** Sales, newest first. */
+  async list(query: ListSalesQuery, user: AuthUser) {
+    const search = query.search;
+    const sales = await this.prisma.sale.findMany({
+      where: {
+        ...(query.status ? { status: STATUS_TO_DB[query.status] } : {}),
+        ...(query.paymentMethod ? { paymentMethod: METHOD_TO_DB[query.paymentMethod] } : {}),
+        ...(query.customerId ? { customerId: query.customerId } : {}),
+        ...(query.from || query.to
+          ? {
+              saleDate: {
+                ...(query.from ? { gte: this.dateFromIso(query.from) } : {}),
+                ...(query.to ? { lte: this.dateFromIso(query.to) } : {}),
+              },
+            }
+          : {}),
+        ...(search
+          ? {
+              OR: [
+                { invoiceNumber: { contains: search, mode: 'insensitive' } },
+                { customerName: { contains: search, mode: 'insensitive' } },
+              ],
+            }
+          : {}),
+      },
+      include: saleInclude,
+      orderBy: [{ createdAt: 'desc' }],
+      take: query.limit ?? DEFAULT_LIST_LIMIT,
+    });
+
+    const canSeeCost = hasPermission(user.role, 'products.cost');
+    return sales.map((sale) => this.toClient(sale, canSeeCost));
+  }
+
+  /** One sale: everything the printed receipt / invoice needs, with the shop name. */
+  async details(id: string, user: AuthUser) {
+    const sale = await this.findOrFail(id);
+    const shop = await this.prisma.businessSetting.findUnique({ where: { id: 1 }, select: { shopName: true } });
+    return {
+      ...this.toClient(sale, hasPermission(user.role, 'products.cost')),
+      shopName: shop?.shopName ?? null,
+    };
+  }
+
+  // ─── Complete a sale ─────────────────────────────────────────────────────
+
+  async create(dto: CreateSaleDto, user: AuthUser) {
+    const isCredit = dto.paymentMethod === 'Credit';
+    const today = this.todayIso();
+
+    // The same product twice in the cart counts as one line.
+    const quantities = new Map<string, number>();
+    for (const line of dto.lines) quantities.set(line.productId, (quantities.get(line.productId) ?? 0) + line.quantity);
+
+    const products = await this.prisma.product.findMany({
+      where: { id: { in: [...quantities.keys()] } },
+      select: { id: true, name: true, packSize: true, sellingPrice: true, status: true },
+    });
+    const productById = new Map(products.map((product) => [product.id, product]));
+
+    const lines = [...quantities.entries()].map(([productId, quantity]) => {
+      const product = productById.get(productId);
+      if (!product) throw new BadRequestException('One of the products in the cart was not found.');
+      if (product.status !== 'ACTIVE') {
+        throw new BadRequestException(`${product.name} ${product.packSize} is inactive and cannot be sold.`);
+      }
+      return { product, quantity, unitPrice: Number(product.sellingPrice) };
+    });
+
+    const subtotal = saleSubtotal(lines);
+    const discount = dto.discount ?? 0;
+    if (discount > subtotal) throw new BadRequestException('Discount cannot be negative or more than the subtotal.');
+    const total = roundMoney(subtotal - discount);
+
+    // Customer: optional for cash / bank / card, required (and active) for credit.
+    const customer = dto.customerId
+      ? await this.prisma.customer.findUnique({
+          where: { id: dto.customerId },
+          select: { id: true, name: true, status: true, creditLimit: true },
+        })
+      : null;
+    if (dto.customerId && !customer) throw new NotFoundException('Customer not found.');
+    if (customer && customer.status !== 'ACTIVE') throw new BadRequestException('This customer is inactive.');
+    if (isCredit && !customer) throw new BadRequestException('Credit sales need a real customer, not walk-in.');
+
+    const paidAmount = isCredit ? (dto.paidNow ?? 0) : total;
+    if (isCredit) {
+      if (paidAmount >= total) {
+        throw new BadRequestException('Amount paid now must be zero or more and less than the total.');
+      }
+      if (dto.dueDate && dto.dueDate < today) throw new BadRequestException('Due date cannot be in the past.');
+    }
+
+    const saleId = await this.prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext(${SALES_LOCK}))`;
+
+        // Credit limit, checked inside the lock so two credit sales cannot pass it together.
+        if (isCredit && customer) {
+          const limit = Number(customer.creditLimit);
+          const balance = await this.creditBalance(tx, customer.id);
+          const newBalance = roundMoney(balance + total - paidAmount);
+          if (newBalance > limit) {
+            throw new BadRequestException(
+              limit <= 0
+                ? 'This customer is not allowed credit (credit limit is 0).'
+                : `Credit limit exceeded: balance would be Rs. ${this.money(newBalance)} (limit Rs. ${this.money(limit)}).`,
+            );
+          }
+        }
+
+        // Stock: FEFO from non-expired batches. Refuses quantities above sellable stock.
+        const allocated: { line: (typeof lines)[number]; allocations: NonNullable<Awaited<ReturnType<BatchesService['allocateFefo']>>> }[] = [];
+        for (const line of lines) {
+          const allocations = await this.batches.allocateFefo(line.product.id, line.quantity, tx);
+          if (!allocations) {
+            const stock = await this.batches.getProductStock(line.product.id, tx);
+            throw new BadRequestException(
+              `Not enough sellable stock for ${line.product.name} ${line.product.packSize}: ${stock.sellable} available.` +
+                (stock.expired > 0 ? ' Expired batches cannot be sold.' : ''),
+            );
+          }
+          allocated.push({ line, allocations });
+        }
+
+        const count = await tx.sale.count();
+        const invoiceNumber = `INV-${String(count + 1).padStart(6, '0')}`;
+
+        const sale = await tx.sale.create({
+          data: {
+            invoiceNumber,
+            saleDate: this.dateFromIso(today),
+            customerId: customer?.id ?? null,
+            customerName: customer?.name ?? WALK_IN,
+            discount,
+            paymentMethod: METHOD_TO_DB[dto.paymentMethod],
+            paidAmount,
+            dueDate: isCredit && dto.dueDate ? this.dateFromIso(dto.dueDate) : null,
+            notes: dto.notes || null,
+            cashierId: user.id,
+            items: {
+              create: allocated.map(({ line, allocations }, index) => ({
+                productId: line.product.id,
+                productName: `${line.product.name} ${line.product.packSize}`,
+                quantity: line.quantity,
+                unitPrice: line.unitPrice,
+                sortOrder: index,
+                allocations: {
+                  create: allocations.map((part) => ({
+                    batchId: part.batchId,
+                    quantity: part.quantity,
+                    unitCost: part.unitCost,
+                  })),
+                },
+              })),
+            },
+          },
+        });
+
+        // One SALE row per batch used: stock out (negative).
+        await tx.inventoryTransaction.createMany({
+          data: allocated.flatMap(({ line, allocations }) =>
+            allocations.map((part) => ({
+              type: 'SALE' as const,
+              productId: line.product.id,
+              batchId: part.batchId,
+              quantity: -part.quantity,
+              reference: invoiceNumber,
+              recordedById: user.id,
+            })),
+          ),
+        });
+
+        return sale.id;
+      },
+      { timeout: 20_000 },
+    );
+
+    return this.details(saleId, user);
+  }
+
+  // ─── Cancel ──────────────────────────────────────────────────────────────
+
+  /**
+   * Cancels a completed sale with reverse entries: the stock goes back to the same
+   * batches (SALE_CANCELLED rows) and the credit amount stops counting. Nothing is deleted.
+   */
+  async cancel(id: string, dto: CancelSaleDto, user: AuthUser) {
+    await this.findOrFail(id);
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext(${SALES_LOCK}))`;
+
+      // Read again inside the lock: someone may have cancelled it meanwhile.
+      const sale = await tx.sale.findUniqueOrThrow({
+        where: { id },
+        include: { items: { include: { allocations: true } } },
+      });
+      if (sale.status !== 'COMPLETED') throw new BadRequestException('Only completed sales can be cancelled.');
+
+      await tx.inventoryTransaction.createMany({
+        data: sale.items.flatMap((item) =>
+          item.allocations.map((part) => ({
+            type: 'SALE_CANCELLED' as const,
+            productId: item.productId,
+            batchId: part.batchId,
+            quantity: part.quantity,
+            reference: sale.invoiceNumber,
+            reason: dto.reason,
+            recordedById: user.id,
+          })),
+        ),
+      });
+
+      await tx.sale.update({
+        where: { id },
+        data: { status: 'CANCELLED', cancelledById: user.id, cancelledAt: new Date(), cancelReason: dto.reason },
+      });
+    });
+
+    return this.details(id, user);
+  }
+
+  // ─── Helpers ─────────────────────────────────────────────────────────────
+
+  /** Unpaid credit of one customer from completed credit sales (Module 12 subtracts payments later). */
+  private async creditBalance(db: Prisma.TransactionClient, customerId: string) {
+    const sales = await db.sale.findMany({
+      where: { customerId, status: 'COMPLETED', paymentMethod: 'CREDIT' },
+      select: {
+        discount: true,
+        paidAmount: true,
+        paymentMethod: true,
+        items: { select: { quantity: true, unitPrice: true } },
+      },
+    });
+    return roundMoney(sales.reduce((total, sale) => total + saleCreditAmount(sale), 0));
+  }
+
+  private async findOrFail(id: string) {
+    const sale = await this.prisma.sale.findUnique({ where: { id }, include: saleInclude });
+    if (!sale) throw new NotFoundException('Sale not found.');
+    return sale;
+  }
+
+  /** The shape the frontend uses (Sale in data/sales/sales.ts), plus totals and receipt details. */
+  private toClient(sale: SaleRecord, canSeeCost: boolean) {
+    const subtotal = saleSubtotal(sale.items);
+    const total = saleTotal(sale);
+    const cost = saleCost(sale.items);
+
+    return {
+      id: sale.id,
+      invoiceNumber: sale.invoiceNumber,
+      date: this.isoFromDate(sale.saleDate),
+      /** Local time of the sale, "14:05". */
+      time: this.localTime(sale.createdAt),
+      customerId: sale.customerId,
+      customerName: sale.customerName,
+      ...(sale.customer ? { customerPhone: sale.customer.phone, customerArea: sale.customer.area } : {}),
+      items: sale.items.map((item) => ({
+        id: item.id,
+        productId: item.productId,
+        name: item.productName,
+        productSku: item.product.sku,
+        productUnit: item.product.unit,
+        quantity: item.quantity,
+        unitPrice: Number(item.unitPrice),
+        lineTotal: roundMoney(item.quantity * Number(item.unitPrice)),
+        /** Batches the stock came from (FEFO). Unit cost only for roles with "products.cost". */
+        allocations: item.allocations.map((part) => ({
+          batchId: part.batchId,
+          batchNumber: part.batch.batchNumber,
+          expiryDate: this.isoFromDate(part.batch.expiryDate),
+          quantity: part.quantity,
+          ...(canSeeCost ? { unitCost: Number(part.unitCost) } : {}),
+        })),
+      })),
+      discount: Number(sale.discount),
+      paymentMethod: METHOD_LABELS[sale.paymentMethod],
+      paidAmount: Number(sale.paidAmount),
+      ...(sale.dueDate ? { dueDate: this.isoFromDate(sale.dueDate) } : {}),
+      status: STATUS_LABELS[sale.status],
+      ...(sale.notes ? { notes: sale.notes } : {}),
+
+      // Calculated, never stored.
+      subtotal,
+      total,
+      /** Put on the customer's credit ledger (credit sales only). */
+      creditAmount: saleCreditAmount(sale),
+      totalQuantity: sale.items.reduce((sum, item) => sum + item.quantity, 0),
+      ...(canSeeCost ? { cost, grossProfit: roundMoney(total - cost) } : {}),
+
+      cashier: sale.cashier?.name ?? null,
+      ...(sale.cancelledAt ? { cancelledAt: sale.cancelledAt.toISOString() } : {}),
+      ...(sale.cancelledBy ? { cancelledBy: sale.cancelledBy.name } : {}),
+      ...(sale.cancelReason ? { cancelReason: sale.cancelReason } : {}),
+      createdAt: sale.createdAt.toISOString(),
+    };
+  }
+
+  private money(value: number) {
+    return value.toLocaleString('en-PK', { maximumFractionDigits: 2 });
+  }
+
+  /** Today as YYYY-MM-DD in the server's local time zone (the shop's time zone), as in Module 6. */
+  private todayIso() {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  }
+
+  /** "14:05" in the server's local time zone. */
+  private localTime(date: Date) {
+    return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  }
+
+  /** "2027-01-10" → the DATE value Prisma saves (midnight UTC). */
+  private dateFromIso(iso: string) {
+    return new Date(`${iso}T00:00:00.000Z`);
+  }
+
+  /** DATE value from the database → "2027-01-10". */
+  private isoFromDate(date: Date) {
+    return date.toISOString().slice(0, 10);
+  }
+}

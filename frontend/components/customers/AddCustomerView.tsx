@@ -12,14 +12,30 @@ import {
   type Customer,
   type CustomerStatus,
 } from "@/data/customers/customers";
-import { useLocalStore } from "@/hooks/useLocalStore";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
+import { useCustomerList } from "@/hooks/useCustomerList";
+import { useCreateCustomerMutation, useUpdateCustomerMutation } from "@/redux/services/customersApi";
 
 const inputClass =
   "h-11 w-full rounded-lg border border-[#DCE4DC] bg-white px-3 text-sm outline-none focus:border-[#1E5A3B] focus:ring-2 focus:ring-[#1E5A3B]/10";
 
+/**
+ * Waits for the customer list from the API before opening a customer for editing,
+ * so the form starts with the saved values.
+ */
 export default function AddCustomerView({ customerId }: { customerId?: string }) {
+  const { isLoading } = useCustomerList();
+  if (customerId && isLoading) return null;
+  return <CustomerForm customerId={customerId} />;
+}
+
+function CustomerForm({ customerId }: { customerId?: string }) {
   const router = useRouter();
-  const customers = useLocalStore(customerStore);
+  // Customers from the API (Module 10), then the browser-saved demo customers.
+  const { customers, apiIds } = useCustomerList();
+  const [createCustomer, { isLoading: isCreating }] = useCreateCustomerMutation();
+  const [updateCustomer, { isLoading: isUpdating }] = useUpdateCustomerMutation();
+  const isSaving = isCreating || isUpdating;
   const existing = customers.find((customer) => customer.id === customerId);
 
   const [name, setName] = useState(existing?.name ?? "");
@@ -41,7 +57,7 @@ export default function AddCustomerView({ customerId }: { customerId?: string })
     );
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
 
@@ -74,12 +90,35 @@ export default function AddCustomerView({ customerId }: { customerId?: string })
       notes: notes.trim() || undefined,
     };
 
-    // Demo save. Replace with POST/PATCH /customers when the API is ready.
-    customerStore.save(
-      existing ? customers.map((customer) => (customer.id === saved.id ? saved : customer)) : [...customers, saved]
-    );
+    // Demo customer that exists only in the browser: edited in the browser as before.
+    if (existing && !apiIds.has(existing.id)) {
+      const local = customerStore.load();
+      customerStore.save(local.map((customer) => (customer.id === saved.id ? saved : customer)));
+      router.push(`/dashboard/customers?view=details&id=${encodeURIComponent(saved.id)}`);
+      return;
+    }
 
-    router.push(`/dashboard/customers?view=details&id=${encodeURIComponent(saved.id)}`);
+    // Saved in the database. "" clears email, address or notes.
+    const body = {
+      name: saved.name,
+      phone: saved.phone,
+      area: saved.area,
+      email: saved.email ?? "",
+      address: saved.address ?? "",
+      creditLimit: saved.creditLimit,
+      status: saved.status,
+      notes: saved.notes ?? "",
+    };
+
+    try {
+      const result = existing
+        ? await updateCustomer({ id: existing.id, ...body }).unwrap()
+        : await createCustomer(body).unwrap();
+
+      router.push(`/dashboard/customers?view=details&id=${encodeURIComponent(result.id)}`);
+    } catch (saveError) {
+      setError(getApiErrorMessage(saveError));
+    }
   }
 
   const fields = [
@@ -138,7 +177,7 @@ export default function AddCustomerView({ customerId }: { customerId?: string })
           <Link href={existing ? `/dashboard/customers?view=details&id=${encodeURIComponent(existing.id)}` : "/dashboard/customers"} className="inline-flex h-11 items-center rounded-lg border border-[#DCE2D9] px-6 text-sm font-semibold">
             Cancel
           </Link>
-          <button type="submit" className="h-11 rounded-lg bg-[#1E5A3B] px-6 text-sm font-semibold text-white hover:bg-[#16482F]">
+          <button type="submit" disabled={isSaving} className="h-11 rounded-lg bg-[#1E5A3B] px-6 text-sm font-semibold text-white hover:bg-[#16482F]">
             {existing ? "Save Changes" : "Add Customer"}
           </button>
         </div>

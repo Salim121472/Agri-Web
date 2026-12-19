@@ -7,22 +7,22 @@ import { ShoppingCart, Plus, Search } from "lucide-react";
 import PageHeader from "@/components/ui/PageHeader";
 import StatusBadge from "@/components/ui/StatusBadge";
 import {
-  purchaseStore,
   getPurchaseTotal,
   getPaymentStatus,
   formatPurchaseCurrency,
   type PurchaseStatus,
 } from "@/data/purchases/purchases";
-import { supplierStore } from "@/data/suppliers/suppliers";
 import { formatDate } from "@/lib/format";
-import { useLocalStore } from "@/hooks/useLocalStore";
+import { usePurchaseList } from "@/hooks/usePurchaseList";
+import { useSupplierList } from "@/hooks/useSupplierList";
 
 const statusTones = { Draft: "warning", Received: "success", Cancelled: "neutral" } as const;
 const paymentTones = { Unpaid: "danger", Partial: "warning", Paid: "success" } as const;
 
 export default function PurchaseListView() {
-  const purchases = useLocalStore(purchaseStore);
-  const suppliers = useLocalStore(supplierStore);
+  // Purchases and suppliers from the API (Modules 9 and 8), then the browser-saved demo records.
+  const { purchases } = usePurchaseList();
+  const { suppliers } = useSupplierList();
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<"All" | PurchaseStatus>("All");
 

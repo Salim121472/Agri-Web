@@ -6,20 +6,29 @@ import { useRouter } from "next/navigation";
 import { Plus, Trash2 } from "lucide-react";
 
 import {
-  purchaseStore,
   saveDraftPurchase,
   receivePurchase,
   nextPurchaseNumber,
+  validatePurchase,
   getPurchaseSubtotal,
   getPurchaseTotal,
   formatPurchaseCurrency,
   type Purchase,
 } from "@/data/purchases/purchases";
-import { supplierStore } from "@/data/suppliers/suppliers";
 import { todayISO } from "@/data/inventory/ledger";
-import { useLocalStore } from "@/hooks/useLocalStore";
+import { logAudit } from "@/data/audit-logs/auditLogs";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
 import { useProducts } from "@/hooks/useProducts";
 import { useAuthSession } from "@/hooks/useAuthSession";
+import { usePurchaseList } from "@/hooks/usePurchaseList";
+import { useSupplierList } from "@/hooks/useSupplierList";
+import {
+  useCreatePurchaseMutation,
+  useGetNextPurchaseNumberQuery,
+  useReceivePurchaseMutation,
+  useUpdatePurchaseMutation,
+} from "@/redux/services/purchasesApi";
+import type { PurchaseInput } from "@/types/purchases";
 
 const inputClass =
   "h-10 w-full rounded-lg border border-[#DCE4DC] bg-white px-3 text-sm outline-none focus:border-[#1E5A3B] focus:ring-2 focus:ring-[#1E5A3B]/10";
@@ -51,14 +60,37 @@ const emptyItem = (): ItemDraft => ({
   expiryDate: "",
 });
 
-export default function NewPurchaseView({ purchaseId, supplierId: presetSupplier }: Props) {
+/**
+ * Waits for the purchase list from the API before opening a draft for editing,
+ * so the form starts with the draft's saved values.
+ */
+export default function NewPurchaseView(props: Props) {
+  const { isLoading } = usePurchaseList();
+  if (props.purchaseId && isLoading) return null;
+  return <PurchaseForm {...props} />;
+}
+
+function PurchaseForm({ purchaseId, supplierId: presetSupplier }: Props) {
   const router = useRouter();
-  const purchases = useLocalStore(purchaseStore);
-  const suppliers = useLocalStore(supplierStore);
+  // Purchases and suppliers from the API (Modules 9 and 8), then the browser-saved demo records.
+  const { purchases, apiIds } = usePurchaseList();
+  const { suppliers, apiIds: supplierApiIds } = useSupplierList();
   const products = useProducts();
-  const { session } = useAuthSession();
+  const { session, can } = useAuthSession();
 
   const existing = purchases.find((purchase) => purchase.id === purchaseId);
+
+  // New purchases are saved in the database. A browser-saved demo draft is still edited in the browser.
+  const savesToApi = existing ? apiIds.has(existing.id) : can("purchases.view");
+
+  const nextNumberQuery = useGetNextPurchaseNumberQuery(undefined, { skip: !savesToApi || Boolean(existing) });
+  const [createOnApi, { isLoading: isCreating }] = useCreatePurchaseMutation();
+  const [updateOnApi, { isLoading: isUpdating }] = useUpdatePurchaseMutation();
+  const [receiveOnApi, { isLoading: isReceiving }] = useReceivePurchaseMutation();
+  const isSaving = isCreating || isUpdating || isReceiving;
+
+  /** Set after the first API save, so a second click edits the same draft instead of adding another. */
+  const [savedId, setSavedId] = useState<string | null>(null);
 
   const [supplierId, setSupplierId] = useState(existing?.supplierId ?? presetSupplier ?? "");
   const [supplierInvoice, setSupplierInvoice] = useState(existing?.supplierInvoice ?? "");
@@ -111,8 +143,10 @@ export default function NewPurchaseView({ purchaseId, supplierId: presetSupplier
   }
 
   const purchase: Purchase = {
-    id: existing?.id ?? crypto.randomUUID(),
-    purchaseNumber: existing?.purchaseNumber ?? nextPurchaseNumber(purchases),
+    id: existing?.id ?? savedId ?? crypto.randomUUID(),
+    purchaseNumber:
+      existing?.purchaseNumber ??
+      (savesToApi ? nextNumberQuery.data?.purchaseNumber ?? "" : nextPurchaseNumber(purchases)),
     supplierId,
     invoiceDate,
     supplierInvoice: supplierInvoice.trim(),
@@ -132,19 +166,71 @@ export default function NewPurchaseView({ purchaseId, supplierId: presetSupplier
     })),
   };
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>, receiveNow: boolean) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>, receiveNow: boolean) {
     event.preventDefault();
     setError("");
 
-    const saveError = saveDraftPurchase(purchase, session?.name);
-    if (saveError) return setError(saveError);
+    // Demo draft that exists only in the browser: saved in the browser as before.
+    if (!savesToApi) {
+      const saveError = saveDraftPurchase(purchase, session?.name);
+      if (saveError) return setError(saveError);
 
-    if (receiveNow) {
-      const receiveError = receivePurchase(purchase.id, session?.name ?? "Unknown");
-      if (receiveError) return setError(receiveError);
+      if (receiveNow) {
+        const receiveError = receivePurchase(purchase.id, session?.name ?? "Unknown");
+        if (receiveError) return setError(receiveError);
+      }
+
+      router.push(`/dashboard/purchases?view=details&id=${encodeURIComponent(purchase.id)}`);
+      return;
     }
 
-    router.push(`/dashboard/purchases?view=details&id=${encodeURIComponent(purchase.id)}`);
+    // Same checks and messages as before; the API checks everything again.
+    const checkError = validatePurchase(purchase, purchases);
+    if (checkError) return setError(checkError);
+
+    const body: PurchaseInput = {
+      supplierId: purchase.supplierId,
+      invoiceDate: purchase.invoiceDate,
+      supplierInvoice: purchase.supplierInvoice,
+      items: purchase.items.map((item) => ({
+        productId: item.productId,
+        quantity: item.quantity,
+        unitCost: item.unitCost,
+        batchNumber: item.batchNumber,
+        manufacturingDate: item.manufacturingDate,
+        expiryDate: item.expiryDate,
+      })),
+      discount: purchase.discount,
+      additionalCosts: purchase.additionalCosts,
+      paidAmount: purchase.paidAmount,
+      // "" clears the notes of a draft.
+      notes: notes.trim(),
+    };
+
+    let draftSaved = false;
+    try {
+      const draftId = existing?.id ?? savedId;
+      const saved = draftId
+        ? await updateOnApi({ id: draftId, ...body }).unwrap()
+        : await createOnApi(body).unwrap();
+      setSavedId(saved.id);
+      draftSaved = true;
+
+      if (existing) {
+        logAudit(session?.name ?? "Unknown", "Purchase edited", `${saved.purchaseNumber}: total ${formatPurchaseCurrency(saved.total)}`);
+      }
+
+      if (receiveNow) {
+        const received = await receiveOnApi(saved.id).unwrap();
+        logAudit(session?.name ?? "Unknown", "Purchase received", `${received.purchaseNumber}: ${received.items.length} batches added to stock`);
+      }
+
+      router.push(`/dashboard/purchases?view=details&id=${encodeURIComponent(saved.id)}`);
+    } catch (saveError) {
+      const message = getApiErrorMessage(saveError);
+      // The draft was saved but could not be received: say so, so it is not entered twice.
+      setError(draftSaved ? `${message} The purchase is saved as a draft.` : message);
+    }
   }
 
   const subtotal = getPurchaseSubtotal({ items: purchase.items.filter((item) => item.quantity > 0) });
@@ -157,7 +243,7 @@ export default function NewPurchaseView({ purchaseId, supplierId: presetSupplier
           ← Back to purchases
         </Link>
         <h1 className="mt-3 text-[26px] font-semibold tracking-tight text-[#192B20]">
-          {existing ? `Edit draft ${existing.purchaseNumber}` : `New purchase ${purchase.purchaseNumber}`}
+          {existing ? `Edit draft ${existing.purchaseNumber}` : `New purchase ${purchase.purchaseNumber}`.trim()}
         </h1>
         <p className="mt-1 text-xs text-[#718075]">
           Save as a draft while the goods are on the way. Receive it when the stock arrives — that creates the batches.
@@ -175,6 +261,8 @@ export default function NewPurchaseView({ purchaseId, supplierId: presetSupplier
                 <option value="">Select supplier</option>
                 {suppliers
                   .filter((supplier) => supplier.status === "Active" || supplier.id === supplierId)
+                  // A purchase saved in the database needs a supplier saved in the database.
+                  .filter((supplier) => !savesToApi || supplierApiIds.has(supplier.id))
                   .map((supplier) => (
                     <option key={supplier.id} value={supplier.id}>{supplier.name}</option>
                   ))}
@@ -303,11 +391,12 @@ export default function NewPurchaseView({ purchaseId, supplierId: presetSupplier
           <Link href="/dashboard/purchases" className="inline-flex h-11 items-center rounded-lg border border-[#DCE4DC] px-5 text-sm font-semibold">
             Cancel
           </Link>
-          <button type="submit" className="h-11 rounded-lg border border-[#1E5A3B] bg-white px-5 text-sm font-semibold text-[#1E5A3B]">
+          <button type="submit" disabled={isSaving} className="h-11 rounded-lg border border-[#1E5A3B] bg-white px-5 text-sm font-semibold text-[#1E5A3B]">
             Save as draft
           </button>
           <button
             type="button"
+            disabled={isSaving}
             onClick={(event) => handleSubmit(event as unknown as FormEvent<HTMLFormElement>, true)}
             className="h-11 rounded-lg bg-[#1E5A3B] px-5 text-sm font-semibold text-white hover:bg-[#174A31]"
           >
