@@ -9,11 +9,16 @@ import Link from "next/link";
 import { Plus, X } from "lucide-react";
 
 import { useSuppliers } from "@/hooks/useSuppliers";
+import { useSupplierList } from "@/hooks/useSupplierList";
+import { useSupplierPaymentList } from "@/hooks/useSupplierPaymentList";
 import { useLocalStore } from "@/hooks/useLocalStore";
+import { logAudit } from "@/data/audit-logs/auditLogs";
+import { useAuthSession } from "@/hooks/useAuthSession";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
+import { useCreateSupplierPaymentMutation } from "@/redux/services/paymentsApi";
 
 import {
   supplierPaymentStore,
-  initialSupplierPayments,
   formatPaymentCurrency,
   formatPaymentDate,
   type SupplierPayment,
@@ -25,7 +30,12 @@ const inputClass =
 
 export default function SupplierPaymentsView() {
   // Payments recorded here lower the supplier payable everywhere (Suppliers, Purchases).
+  // Database suppliers: saved with POST /api/supplier-payments (Module 13). Demo suppliers: browser, as before.
   const newPayments = useLocalStore(supplierPaymentStore);
+  const { payments: allPayments } = useSupplierPaymentList();
+  const { apiIds: supplierApiIds } = useSupplierList();
+  const [createOnApi, { isLoading: isSaving }] = useCreateSupplierPaymentMutation();
+  const { session } = useAuthSession();
   const suppliers = useSuppliers();
   const ready = true;
   const [showForm, setShowForm] = useState(false);
@@ -65,14 +75,14 @@ export default function SupplierPaymentsView() {
   );
 
   const payments = useMemo(() => {
-    return [...newPayments, ...initialSupplierPayments].sort(
+    return [...allPayments].sort(
       (a, b) =>
         b.date.localeCompare(a.date) ||
         b.reference.localeCompare(a.reference)
     );
-  }, [newPayments]);
+  }, [allPayments]);
 
-  function handlePayment(event: FormEvent<HTMLFormElement>) {
+  async function handlePayment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
     setMessage("");
@@ -117,6 +127,35 @@ export default function SupplierPaymentsView() {
       )
     ) {
       setError("This payment reference already exists.");
+      return;
+    }
+
+    // Database supplier: the API checks the balance, the invoice and the reference again.
+    if (supplierApiIds.has(selectedSupplier.id)) {
+      try {
+        const saved = await createOnApi({
+          supplierId: selectedSupplier.id,
+          amount: paymentAmount,
+          method,
+          date,
+          reference: cleanReference,
+          invoiceReference: invoiceReference.trim() || undefined,
+          notes: notes.trim() || undefined,
+        }).unwrap();
+
+        logAudit(session?.name ?? "Unknown", "Supplier payment recorded", `${saved.reference}: ${formatPaymentCurrency(saved.amount)} to ${selectedSupplier.name} (${saved.method})`);
+        setShowForm(false);
+        setSupplierId("");
+        setAmount("");
+        setReference("");
+        setInvoiceReference("");
+        setDate("");
+        setNotes("");
+        setMethod("Bank Transfer");
+        setMessage(`Payment ${saved.reference} recorded. ${selectedSupplier.name} now owes ${formatPaymentCurrency(saved.balanceAfter)}.`);
+      } catch (paymentError) {
+        setError(getApiErrorMessage(paymentError));
+      }
       return;
     }
 
@@ -381,9 +420,10 @@ export default function SupplierPaymentsView() {
             <div className="mt-5 flex flex-wrap gap-3">
               <button
                 type="submit"
+                disabled={isSaving}
                 className="rounded-lg bg-[#1E5A3B] px-6 py-3 text-xs font-semibold text-white hover:bg-[#17482F]"
               >
-                Save payment (demo)
+                Save payment
               </button>
 
               <button
@@ -451,6 +491,12 @@ export default function SupplierPaymentsView() {
                           {payment.invoiceReference}
                         </div>
                       )}
+
+                      {payment.reversed && (
+                        <div className="mt-1 text-[11px] font-semibold text-[#A34E45]">
+                          Reversed — not counted
+                        </div>
+                      )}
                     </td>
 
                     <td className="px-4 py-5 text-xs text-[#243429]">
@@ -487,8 +533,8 @@ export default function SupplierPaymentsView() {
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-[#718075]">
-          Demo balances are based on existing supplier records.
-          Payments are not saved to the backend.
+          Balances are calculated from purchases and payments.
+          Payments to database suppliers are saved to the backend.
         </p>
 
         <Link

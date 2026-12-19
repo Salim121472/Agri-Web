@@ -46,6 +46,7 @@ export function usePurchaseList() {
       additionalCosts: purchase.additionalCosts,
       paidAmount: purchase.paidAmount,
       paymentMethod: purchase.paymentMethod,
+      paidLater: purchase.paidLater,
       notes: purchase.notes,
       receivedDate: purchase.receivedDate,
     }));

@@ -9,6 +9,7 @@ import { AuthModule } from './auth/auth.module';
 import { BatchesModule } from './batches/batches.module';
 import { BrandsModule } from './brands/brands.module';
 import { CategoriesModule } from './categories/categories.module';
+import { CreditLedgerModule } from './credit-ledger/credit-ledger.module';
 import { CustomersModule } from './customers/customers.module';
 import { AccessTokenGuard } from './common/guards/access-token.guard';
 import { PermissionsGuard } from './common/guards/permissions.guard';
@@ -16,6 +17,7 @@ import { RolesGuard } from './common/guards/roles.guard';
 import { validateEnv } from './config/env.validation';
 import { InventoryModule } from './inventory/inventory.module';
 import { MailModule } from './mail/mail.module';
+import { PaymentsModule } from './payments/payments.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { ProductsModule } from './products/products.module';
 import { PurchasesModule } from './purchases/purchases.module';
@@ -78,6 +80,12 @@ import { UsersModule } from './users/users.module';
 
     // Module 11
     SalesModule,
+
+    // Module 12
+    CreditLedgerModule,
+
+    // Module 13
+    PaymentsModule,
   ],
   controllers: [AppController],
   providers: [

@@ -13,8 +13,9 @@ const NO_SUPPLIERS: ApiSupplier[] = [];
  * Supplier records (without totals).
  * Suppliers saved in the database come from GET /api/suppliers (Module 8) for roles with
  * "suppliers.view". The browser-saved suppliers are still added after them, because
- * browser purchases and payments (Modules 9 and 13, not connected yet) point to them.
+ * the old browser purchases, payments and returns (demo data) point to them.
  * `apiIds` tells which suppliers are in the database (saved with the API).
+ * `apiPayables` is the payable the API calculated (opening + unpaid invoices − supplier payments).
  */
 export function useSupplierList() {
   const local = useLocalStore(supplierStore);
@@ -39,6 +40,7 @@ export function useSupplierList() {
     return {
       suppliers: [...fromApi, ...local],
       apiIds: new Set(fromApi.map((supplier) => supplier.id)),
+      apiPayables: new Map(apiSuppliers.map((supplier) => [supplier.id, supplier.payable])),
       isLoading: status === "loading" || (canLoad && query.isLoading),
     };
   }, [apiSuppliers, local, status, canLoad, query.isLoading]);

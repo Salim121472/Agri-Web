@@ -13,7 +13,10 @@ export type CreditEntryType =
   | "Credit sale"
   | "Payment"
   | "Sale cancelled"
-  | "Return credit";
+  | "Return credit"
+  // Module 12 API: a wrong payment or opening balance is undone with a reversal line.
+  | "Payment reversed"
+  | "Opening balance reversed";
 
 export type MoneyMethod = "Cash" | "Bank" | "Card";
 
@@ -33,6 +36,10 @@ export type CreditEntry = {
   dueDate?: string;
   note?: string;
   recordedBy?: string;
+  /** Payments and opening balances that were reversed later (Module 12 API). */
+  reversed?: boolean;
+  /** Module 12 API: payments and opening balances that can be reversed (id for the reverse route). */
+  entryId?: string;
 };
 
 const seedEntries: CreditEntry[] = [

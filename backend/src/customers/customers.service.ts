@@ -2,6 +2,7 @@ import { ConflictException, Injectable, NotFoundException } from '@nestjs/common
 
 import type { RecordStatus } from '../generated/prisma/enums';
 import { Prisma, type Customer } from '../generated/prisma/client';
+import { CreditLedgerService } from '../credit-ledger/credit-ledger.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { saleCreditAmount, saleTotal } from '../sales/sale-totals';
 import type {
@@ -23,12 +24,12 @@ export const normalizePhone = (phone: string) => phone.replace(/[\s()+-]/g, '');
 
 const DUPLICATE_PHONE = 'Another customer already uses this phone number.';
 
-/** Module 11: a customer's completed sales, totalled. */
+/** A customer's completed sales (Module 11) and credit balance (Module 12). */
 type CustomerSummary = {
   totalPurchases: number;
   saleCount: number;
   lastPurchase: string | null;
-  /** Unpaid credit (udhaar) from credit sales. Module 12 subtracts payments later. */
+  /** Unpaid credit (udhaar): credit sales + opening balance − payments (Module 12). */
   outstanding: number;
   /** Earliest due date among credit sales that still have an unpaid part. */
   nextDueDate: string | null;
@@ -53,12 +54,15 @@ const round = (value: number) => Math.round(value * 100) / 100;
  * - Walk-in sales have no customer record (POS, Module 11). Credit sales must use a
  *   real, active customer (Module 12).
  * - The summary (total purchases, number of sales, last purchase, outstanding balance,
- *   next due date) is calculated, never typed in, from completed sales (Module 11).
- *   The Credit Ledger (Module 12) adds customer payments here later.
+ *   next due date) is calculated, never typed in: totals from completed sales (Module 11),
+ *   balance and due date from the Credit Ledger (Module 12), payments included.
  */
 @Injectable()
 export class CustomersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly creditLedger: CreditLedgerService,
+  ) {}
 
   // ─── Read ────────────────────────────────────────────────────────────────
 
@@ -117,8 +121,8 @@ export class CustomersService {
         ...(sale.dueDate ? { dueDate: sale.dueDate.toISOString().slice(0, 10) } : {}),
         status: sale.status === 'COMPLETED' ? 'Completed' : 'Cancelled',
       })),
-      // Credit sales and payments (udhaar ledger), newest first (filled by Module 12).
-      ledger: [],
+      // Credit sales, opening balance, payments and reversals (udhaar ledger), newest first (Module 12).
+      ledger: await this.creditLedger.rowsOf(id),
     };
   }
 
@@ -205,11 +209,11 @@ export class CustomersService {
       status: toLabel(customer.status),
       ...(customer.notes ? { notes: customer.notes } : {}),
 
-      // Summary from completed sales (Module 11). Customer payments (Module 12) are added later.
+      // Totals from completed sales (Module 11); balance and due date from the credit ledger (Module 12).
       totalPurchases: summary.totalPurchases,
       saleCount: summary.saleCount,
       lastPurchase: summary.lastPurchase,
-      /** Unpaid credit (udhaar): credit sales − payments. */
+      /** Unpaid credit (udhaar): credit sales + opening balance − payments. */
       outstanding: summary.outstanding,
       nextDueDate: summary.nextDueDate,
 
@@ -218,7 +222,7 @@ export class CustomersService {
     };
   }
 
-  /** Module 11: completed sales per customer — total, count, last sale date, unpaid credit and next due date. */
+  /** Completed sales per customer (total, count, last sale date) and credit balance + next due date (Module 12). */
   private async summaries(customerIds: string[]) {
     const result = new Map<string, CustomerSummary>();
     if (customerIds.length === 0) return result;
@@ -228,7 +232,6 @@ export class CustomersService {
       select: {
         customerId: true,
         saleDate: true,
-        dueDate: true,
         discount: true,
         paidAmount: true,
         paymentMethod: true,
@@ -240,18 +243,23 @@ export class CustomersService {
       if (!sale.customerId) continue;
       const summary = result.get(sale.customerId) ?? { ...EMPTY_SUMMARY };
       const date = sale.saleDate.toISOString().slice(0, 10);
-      const credit = saleCreditAmount(sale);
 
       summary.totalPurchases = round(summary.totalPurchases + saleTotal(sale));
       summary.saleCount += 1;
       if (!summary.lastPurchase || date > summary.lastPurchase) summary.lastPurchase = date;
-      summary.outstanding = round(summary.outstanding + credit);
-      if (credit > 0 && sale.dueDate) {
-        const due = sale.dueDate.toISOString().slice(0, 10);
-        if (!summary.nextDueDate || due < summary.nextDueDate) summary.nextDueDate = due;
-      }
 
       result.set(sale.customerId, summary);
+    }
+
+    // Balance and due date from the credit ledger, so payments and opening balances count too.
+    const balances = await this.creditLedger.balances(customerIds);
+    for (const id of customerIds) {
+      const ledger = balances.get(id);
+      if (!ledger || (ledger.balance === 0 && !result.has(id))) continue;
+      const summary = result.get(id) ?? { ...EMPTY_SUMMARY };
+      summary.outstanding = ledger.balance;
+      summary.nextDueDate = ledger.nextDueDate;
+      result.set(id, summary);
     }
 
     return result;

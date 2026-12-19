@@ -44,6 +44,8 @@ export type ApiPurchase = {
   receivedDate?: string;
   subtotal: number;
   total: number;
+  /** Module 13: paid later for this invoice with supplier payments. */
+  paidLater: number;
   balanceDue: number;
   paymentStatus: PaymentStatus;
   totalQuantity: number;

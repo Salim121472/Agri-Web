@@ -2,24 +2,45 @@ import { useMemo } from "react";
 
 import { creditStore, type CreditEntry } from "@/data/credit-ledger/creditLedger";
 import { getSaleCreditAmount } from "@/data/sales/sales";
+import { useAuthSession } from "@/hooks/useAuthSession";
+import { useCustomerList } from "@/hooks/useCustomerList";
 import { useLocalStore } from "@/hooks/useLocalStore";
 import { useSaleList } from "@/hooks/useSaleList";
+import { useGetCreditEntriesQuery } from "@/redux/services/creditLedgerApi";
+import type { ApiCreditEntry } from "@/types/creditLedger";
+
+/** Same empty list every render while loading, so screens do not re-render for nothing. */
+const NO_ENTRIES: ApiCreditEntry[] = [];
 
 /**
  * Customer credit (udhaar) ledger entries.
- * The browser-saved ledger (Module 12, not connected yet) plus one entry for each
- * credit sale saved in the database (Module 11): a "Credit sale" entry for the unpaid
- * part and, when the sale was cancelled, a "Sale cancelled" entry that reverses it.
- * These are the same entries the browser POS used to save, so customer balances,
- * credit limits and the credit ledger stay correct until Module 12 is on the API.
+ *
+ * - Customers saved in the database: their whole ledger (credit sales, cancellations,
+ *   opening balance, payments, reversals) comes from GET /api/credit-ledger/entries
+ *   (Module 12) for roles with "credit.view".
+ * - Browser-saved demo customers keep their browser ledger, as before.
+ * - A role without "credit.view" (but with "pos.use") still sees the credit sales saved in the
+ *   database, built from the sales list, so the POS credit check keeps working.
  */
 export function useCreditEntries(): CreditEntry[] {
   const local = useLocalStore(creditStore);
-  const { sales, apiIds } = useSaleList();
+  const { sales, apiIds: saleApiIds } = useSaleList();
+  const { apiIds: customerApiIds } = useCustomerList();
+  const { status, session, can } = useAuthSession();
+  const canLoad = status === "signed-in" && session?.mfaEnabled === true && can("credit.view");
+
+  const query = useGetCreditEntriesQuery(undefined, { skip: !canLoad });
+  const apiEntries = query.data ?? NO_ENTRIES;
 
   return useMemo(() => {
-    const fromApi: CreditEntry[] = sales
-      .filter((sale) => apiIds.has(sale.id) && sale.customerId && getSaleCreditAmount(sale) > 0)
+    // Browser entries only for customers that are not in the database (demo customers).
+    const localOnly = local.filter((entry) => !customerApiIds.has(entry.customerId));
+
+    if (canLoad) return [...localOnly, ...apiEntries];
+
+    // No "credit.view": the credit sales saved in the database, as Module 11 showed them.
+    const fromSales: CreditEntry[] = sales
+      .filter((sale) => saleApiIds.has(sale.id) && sale.customerId && getSaleCreditAmount(sale) > 0)
       .flatMap((sale) => {
         const credit = getSaleCreditAmount(sale);
         const entries: CreditEntry[] = [
@@ -53,6 +74,6 @@ export function useCreditEntries(): CreditEntry[] {
         return entries;
       });
 
-    return [...local, ...fromApi];
-  }, [local, sales, apiIds]);
+    return [...localOnly, ...fromSales];
+  }, [local, customerApiIds, canLoad, apiEntries, sales, saleApiIds]);
 }

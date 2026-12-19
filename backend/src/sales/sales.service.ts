@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 
 import { BatchesService } from '../batches/batches.service';
 import type { AuthUser } from '../common/auth-user';
+import { CreditLedgerService } from '../credit-ledger/credit-ledger.service';
 import type { SalePaymentMethod, SaleStatus } from '../generated/prisma/enums';
 import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -74,6 +75,7 @@ export class SalesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly batches: BatchesService,
+    private readonly creditLedger: CreditLedgerService,
   ) {}
 
   // ─── Read ────────────────────────────────────────────────────────────────
@@ -303,18 +305,10 @@ export class SalesService {
 
   // ─── Helpers ─────────────────────────────────────────────────────────────
 
-  /** Unpaid credit of one customer from completed credit sales (Module 12 subtracts payments later). */
+  /** Unpaid credit of one customer: credit sales + opening balance − payments (Module 12 credit ledger). */
   private async creditBalance(db: Prisma.TransactionClient, customerId: string) {
-    const sales = await db.sale.findMany({
-      where: { customerId, status: 'COMPLETED', paymentMethod: 'CREDIT' },
-      select: {
-        discount: true,
-        paidAmount: true,
-        paymentMethod: true,
-        items: { select: { quantity: true, unitPrice: true } },
-      },
-    });
-    return roundMoney(sales.reduce((total, sale) => total + saleCreditAmount(sale), 0));
+    const balances = await this.creditLedger.balances([customerId], db);
+    return balances.get(customerId)?.balance ?? 0;
   }
 
   private async findOrFail(id: string) {

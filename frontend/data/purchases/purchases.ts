@@ -45,6 +45,8 @@ export type Purchase = {
   paidAmount: number;
   /** How the amount paid on the invoice was paid (default Bank). */
   paymentMethod?: "Cash" | "Bank" | "Card";
+  /** Module 13 API: paid later for this invoice with supplier payments (reversed ones not counted). */
+  paidLater?: number;
   notes?: string;
   receivedDate?: string;
 };
@@ -79,10 +81,12 @@ export function getPurchaseTotal(
   return getPurchaseSubtotal(purchase) - purchase.discount + purchase.additionalCosts;
 }
 
+/** Paid on the invoice + paid later for it with supplier payments (Module 13). */
 export function getPaymentStatus(purchase: Purchase): PaymentStatus {
   const total = getPurchaseTotal(purchase);
-  if (purchase.paidAmount <= 0) return "Unpaid";
-  return purchase.paidAmount >= total ? "Paid" : "Partial";
+  const paid = purchase.paidAmount + (purchase.paidLater ?? 0);
+  if (paid <= 0) return "Unpaid";
+  return paid >= total ? "Paid" : "Partial";
 }
 
 export function nextPurchaseNumber(purchases: Purchase[]) {

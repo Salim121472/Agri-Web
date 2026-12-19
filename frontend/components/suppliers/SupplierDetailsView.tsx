@@ -10,12 +10,11 @@ import {
   getPurchaseTotal,
   getPaymentStatus,
 } from "@/data/purchases/purchases";
-import { supplierPaymentStore } from "@/data/payments/supplierPayments";
 import { formatDate } from "@/lib/format";
 import { useSuppliers } from "@/hooks/useSuppliers";
 import { useSupplierList } from "@/hooks/useSupplierList";
 import { usePurchaseList } from "@/hooks/usePurchaseList";
-import { useLocalStore } from "@/hooks/useLocalStore";
+import { useSupplierPaymentList } from "@/hooks/useSupplierPaymentList";
 import { useProducts } from "@/hooks/useProducts";
 import { useAuthSession } from "@/hooks/useAuthSession";
 
@@ -24,7 +23,8 @@ const statusTones = { Draft: "warning", Received: "success", Cancelled: "neutral
 export default function SupplierDetailsView({ supplierId }: { supplierId: string }) {
   const supplier = useSuppliers().find((item) => item.id === supplierId);
   const { purchases } = usePurchaseList();
-  const payments = useLocalStore(supplierPaymentStore);
+  // Supplier payments from the API (Module 13), reversed ones left out.
+  const { activePayments: payments } = useSupplierPaymentList();
   const products = useProducts();
   const { can } = useAuthSession();
   const { isLoading } = useSupplierList();

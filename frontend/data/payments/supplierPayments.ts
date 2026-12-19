@@ -16,6 +16,8 @@ export type SupplierPayment = {
   amount: number;
   balanceAfter: number;
   notes?: string;
+  /** Module 13 API: a wrong payment that was reversed. It stays in the history but never counts as paid. */
+  reversed?: boolean;
 };
 
 export const initialSupplierPayments: SupplierPayment[] = [

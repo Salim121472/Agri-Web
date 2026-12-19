@@ -14,6 +14,7 @@ import type {
   UpdatePurchaseDto,
 } from './dto/purchases.dto';
 import {
+  paidLaterTotal,
   purchaseBalanceDue,
   purchasePaymentStatus,
   purchaseSubtotal,
@@ -45,6 +46,8 @@ const purchaseInclude = {
   createdBy: { select: { name: true } },
   receivedBy: { select: { name: true } },
   cancelledBy: { select: { name: true } },
+  // Module 13: later supplier payments made for this invoice.
+  supplierPayments: { select: { amount: true, reversedAt: true } },
 } satisfies Prisma.PurchaseInclude;
 
 type PurchaseRecord = Prisma.PurchaseGetPayload<{ include: typeof purchaseInclude }>;
@@ -479,6 +482,7 @@ export class PurchasesService {
   private toClient(purchase: PurchaseRecord) {
     const subtotal = purchaseSubtotal(purchase.items);
     const total = purchaseTotal(purchase);
+    const paidLater = paidLaterTotal(purchase.supplierPayments);
 
     return {
       id: purchase.id,
@@ -515,9 +519,11 @@ export class PurchasesService {
       // Calculated, never stored.
       subtotal,
       total,
-      /** Still owed on this invoice. Later supplier payments (Module 13) are not included yet. */
-      balanceDue: purchaseBalanceDue(purchase),
-      paymentStatus: purchasePaymentStatus(purchase),
+      /** Paid later for this invoice with supplier payments (Module 13), reversed ones not counted. */
+      paidLater,
+      /** Still owed on this invoice: total − paid on the invoice − paid later. */
+      balanceDue: purchaseBalanceDue(purchase, paidLater),
+      paymentStatus: purchasePaymentStatus(purchase, paidLater),
       totalQuantity: purchase.items.reduce((sum, item) => sum + item.quantity, 0),
 
       // Who did what, and when.

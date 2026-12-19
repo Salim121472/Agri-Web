@@ -8,18 +8,18 @@ import PageHeader from "@/components/ui/PageHeader";
 import StatusBadge from "@/components/ui/StatusBadge";
 import {
   calculateCashSummary,
-  cashClosureStore,
   formatCashCurrency,
   getOpeningCash,
 } from "@/data/payments/cashManagement";
 import { todayISO } from "@/data/inventory/ledger";
 import { formatDate } from "@/lib/format";
 import { useCashTransactions } from "@/hooks/useBusinessData";
-import { useLocalStore } from "@/hooks/useLocalStore";
+import { useCashClosures } from "@/hooks/useCashClosures";
 
 export default function PaymentsCashView() {
   const transactions = useCashTransactions();
-  const closures = useLocalStore(cashClosureStore);
+  // Closed days from the API (Module 13): opening cash comes from the last closed day.
+  const { closures } = useCashClosures();
   const [date, setDate] = useState(todayISO());
   const [method, setMethod] = useState("All");
   const [type, setType] = useState("All");

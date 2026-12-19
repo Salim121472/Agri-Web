@@ -69,7 +69,8 @@ export function getCashTransactions(source: MoneySources): CashTransaction[] {
   }
 
   for (const entry of source.creditEntries) {
-    if (entry.type === "Payment" && entry.method) {
+    // A reversed payment never brought money in (it was a mistake), so it is left out.
+    if (entry.type === "Payment" && entry.method && !entry.reversed) {
       records.push({ id: `credit-${entry.id}`, date: entry.date, time: "", reference: entry.reference, party: source.customerNames.get(entry.customerId) ?? "Customer", method: entry.method, amount: Math.abs(entry.amount), type: "Credit payment", direction: "In" });
     }
   }

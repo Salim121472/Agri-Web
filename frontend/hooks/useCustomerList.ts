@@ -13,8 +13,10 @@ const NO_CUSTOMERS: ApiCustomer[] = [];
  * Customer records (without totals).
  * Customers saved in the database come from GET /api/customers (Module 10) for roles with
  * "customers.view". The browser-saved demo customers are still added after them, because
- * browser sales and credit entries (Modules 11 and 12, not connected yet) point to them.
+ * the old browser sales and credit entries (demo data) point to them.
  * `apiIds` tells which customers are in the database (saved with the API).
+ * `apiDueDates` is the next due date the API calculated (Module 12): only credit sales that
+ * are still unpaid count, so cancelled or fully paid sales never show a due date.
  */
 export function useCustomerList() {
   const local = useLocalStore(customerStore);
@@ -41,6 +43,7 @@ export function useCustomerList() {
     return {
       customers: [...fromApi, ...local],
       apiIds: new Set(fromApi.map((customer) => customer.id)),
+      apiDueDates: new Map(apiCustomers.map((customer) => [customer.id, customer.nextDueDate])),
       isLoading: status === "loading" || (canLoad && query.isLoading),
     };
   }, [apiCustomers, local, status, canLoad, query.isLoading]);

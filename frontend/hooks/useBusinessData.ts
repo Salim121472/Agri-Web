@@ -2,7 +2,6 @@ import { useMemo, useSyncExternalStore } from "react";
 
 import { getCustomerBalance, getNextDueDate } from "@/data/credit-ledger/creditLedger";
 import { expenseStore } from "@/data/expenses/expenses";
-import { initialSupplierPayments, supplierPaymentStore } from "@/data/payments/supplierPayments";
 import { getCashTransactions } from "@/data/payments/cashManagement";
 import { getSaleTotal, getSaleCost } from "@/data/sales/sales";
 import { getBatchRows, todayISO } from "@/data/inventory/ledger";
@@ -17,6 +16,7 @@ import { usePurchaseList } from "@/hooks/usePurchaseList";
 import { useCustomerList } from "@/hooks/useCustomerList";
 import { useSaleList } from "@/hooks/useSaleList";
 import { useCreditEntries } from "@/hooks/useCreditEntries";
+import { useSupplierPaymentList } from "@/hooks/useSupplierPaymentList";
 import { orderStore } from "@/data/orders/orders";
 import { returnStore } from "@/data/returns/returns";
 import { getLongestExpiryWindow } from "@/data/settings/businessSettings";
@@ -30,9 +30,10 @@ import {
 /** Customers with live totals from sales and the credit ledger. */
 export function useCustomers() {
   // Customer records from the API (Module 10), then the browser-saved demo customers.
-  const { customers } = useCustomerList();
+  const { customers, apiIds, apiDueDates } = useCustomerList();
   // Sales from the API (Module 11), then the browser-saved demo sales.
   const { sales } = useSaleList();
+  // Credit ledger from the API (Module 12), then the browser ledger of demo customers.
   const entries = useCreditEntries();
 
   return useMemo(
@@ -46,10 +47,11 @@ export function useCustomers() {
           saleCount: own.length,
           lastPurchase: own.map((sale) => sale.date).sort().at(-1) ?? null,
           outstanding: getCustomerBalance(customer.id, entries),
-          nextDueDate: getNextDueDate(customer.id, entries),
+          // Database customers: the due date the API calculated (unpaid credit sales only).
+          nextDueDate: apiIds.has(customer.id) ? (apiDueDates.get(customer.id) ?? null) : getNextDueDate(customer.id, entries),
         };
       }),
-    [customers, sales, entries]
+    [customers, apiIds, apiDueDates, sales, entries]
   );
 }
 
@@ -60,7 +62,8 @@ export function useCashTransactions() {
   const creditEntries = useCreditEntries();
   const { customers } = useCustomerList();
   const { suppliers } = useSupplierList();
-  const newSupplierPayments = useLocalStore(supplierPaymentStore);
+  // Supplier payments from the API (Module 13), then demo payments; reversed ones never moved money.
+  const { activePayments: supplierPayments } = useSupplierPaymentList();
   const { purchases } = usePurchaseList();
   const expenses = useLocalStore(expenseStore);
   const returns = useLocalStore(returnStore);
@@ -71,13 +74,13 @@ export function useCashTransactions() {
         sales,
         creditEntries,
         customerNames: new Map(customers.map((item) => [item.id, item.name])),
-        supplierPayments: [...initialSupplierPayments, ...newSupplierPayments],
+        supplierPayments,
         supplierNames: new Map(suppliers.map((item) => [item.id, item.name])),
         purchases,
         expenses,
         returns,
       }),
-    [sales, creditEntries, customers, suppliers, newSupplierPayments, purchases, expenses, returns]
+    [sales, creditEntries, customers, suppliers, supplierPayments, purchases, expenses, returns]
   );
 }
 

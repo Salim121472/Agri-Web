@@ -71,6 +71,15 @@ model User {
   /// Module 11: sales this user completed (cashier) or cancelled.
   salesMade      Sale[] @relation("SaleCashier")
   salesCancelled Sale[] @relation("SaleCancelledBy")
+
+  /// Module 12: credit ledger entries (payments, opening balances) this user recorded or reversed.
+  creditEntriesRecorded CustomerCreditEntry[] @relation("CreditEntryRecordedBy")
+  creditEntriesReversed CustomerCreditEntry[] @relation("CreditEntryReversedBy")
+
+  /// Module 13: supplier payments this user recorded or reversed, and cash days this user closed.
+  supplierPaymentsRecorded SupplierPayment[] @relation("SupplierPaymentRecordedBy")
+  supplierPaymentsReversed SupplierPayment[] @relation("SupplierPaymentReversedBy")
+  cashClosures             CashClosure[]
 }
 
 // ─── Module 1: sessions, one-time tokens, MFA recovery codes ─────────────────
@@ -423,6 +432,9 @@ model Supplier {
   purchases Purchase[]
   batches   ProductBatch[]
 
+  /// Module 13: payments made to this supplier.
+  payments SupplierPayment[]
+
   @@index([status])
 }
 
@@ -481,6 +493,9 @@ model Purchase {
   items   PurchaseItem[]
   batches ProductBatch[]
 
+  /// Module 13: later payments made for this invoice.
+  supplierPayments SupplierPayment[]
+
   @@index([supplierId, invoiceDate])
   @@index([status, invoiceDate])
 }
@@ -538,6 +553,9 @@ model Customer {
   /// Module 11: sales to this customer.
   sales Sale[]
 
+  /// Module 12: payments and opening balances on this customer's credit ledger.
+  creditEntries CustomerCreditEntry[]
+
   @@index([status])
   @@index([name])
   @@index([area])
@@ -592,6 +610,9 @@ model Sale {
 
   items SaleItem[]
 
+  /// Module 12: customer payments made for this invoice.
+  creditEntries CustomerCreditEntry[]
+
   @@index([saleDate])
   @@index([customerId, saleDate])
   @@index([status, saleDate])
@@ -638,4 +659,100 @@ model BusinessSetting {
   id        Int      @id @default(1)
   shopName  String
   updatedAt DateTime @updatedAt
+}
+
+// ─── Module 12: Customer Credit / Udhaar ─────────────────────────────────────
+
+enum CreditEntryType {
+  /// Money the customer already owed before using this system (old register).
+  OPENING_BALANCE
+  /// Money received from the customer.
+  PAYMENT
+}
+
+/// One entry on a customer's credit (udhaar) ledger, typed by staff: a payment or an opening balance.
+/// Credit sales and their cancellations come from Sale (Module 11), so they are never typed twice.
+/// The balance is never stored or edited: it is credit sales + opening balances − payments.
+/// Entries are never deleted or edited. A mistake is reversed (reversedAt) with a reason.
+model CustomerCreditEntry {
+  id            String          @id @default(uuid())
+  /// e.g. "PAY-0001" or "OPEN-C-001". Given by the API.
+  reference     String          @unique
+  customerId    String
+  customer      Customer        @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  type          CreditEntryType
+  /// Always above zero. Payments lower the balance, opening balances raise it.
+  amount        Decimal         @db.Decimal(12, 2)
+  /// Payments only: how the money was received.
+  method        PaymentMethod?
+  /// Payments only, optional: the credit sale (invoice) this payment is for.
+  saleId        String?
+  sale          Sale?           @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  /// Shop's local date of the entry.
+  entryDate     DateTime        @db.Date
+  notes         String?
+  recordedById  String?
+  recordedBy    User?           @relation("CreditEntryRecordedBy", fields: [recordedById], references: [id], onDelete: SetNull)
+  reversedById  String?
+  reversedBy    User?           @relation("CreditEntryReversedBy", fields: [reversedById], references: [id], onDelete: SetNull)
+  reversedAt    DateTime?
+  reverseReason String?
+  createdAt     DateTime        @default(now())
+
+  @@index([customerId, entryDate])
+  @@index([saleId])
+  @@index([type, entryDate])
+}
+
+// ─── Module 13: Payments & Cash Management ───────────────────────────────────
+
+/// Money paid to a supplier after the invoice was recorded (full or partial). Kept separate
+/// from purchases, so one invoice can be paid in parts and one payment can be general.
+/// The supplier payable is never stored: opening payable + unpaid received invoices − payments.
+/// Never deleted or edited: a wrong payment is reversed (reversedAt) with a reason.
+model SupplierPayment {
+  id            String        @id @default(uuid())
+  /// Payment reference, e.g. "PAY-S-0001" (typed by staff or given by the API). Unique.
+  reference     String        @unique
+  supplierId    String
+  supplier      Supplier      @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  /// Optional: the received purchase (invoice) this payment is for.
+  purchaseId    String?
+  purchase      Purchase?     @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+  /// Always above zero.
+  amount        Decimal       @db.Decimal(12, 2)
+  method        PaymentMethod
+  /// Shop's local date of the payment.
+  paymentDate   DateTime      @db.Date
+  notes         String?
+  recordedById  String?
+  recordedBy    User?         @relation("SupplierPaymentRecordedBy", fields: [recordedById], references: [id], onDelete: SetNull)
+  reversedById  String?
+  reversedBy    User?         @relation("SupplierPaymentReversedBy", fields: [reversedById], references: [id], onDelete: SetNull)
+  reversedAt    DateTime?
+  reverseReason String?
+  createdAt     DateTime      @default(now())
+
+  @@index([supplierId, paymentDate])
+  @@index([purchaseId])
+  @@index([paymentDate])
+}
+
+/// One closed cash day: the till was counted and compared with what the records expect.
+/// Opening cash is the counted cash of the last closed day before it. Closed days cannot be changed.
+model CashClosure {
+  id           String   @id @default(uuid())
+  /// Shop's local day that was closed. One closing per day.
+  closeDate    DateTime @unique @db.Date
+  /// Counted cash of the last closed day before this one (0 for the first day).
+  openingCash  Decimal  @db.Decimal(12, 2)
+  /// Opening cash + cash in − cash out, as the records showed when the day was closed.
+  expectedCash Decimal  @db.Decimal(12, 2)
+  /// Cash counted in the till. Difference = counted − expected.
+  countedCash  Decimal  @db.Decimal(12, 2)
+  /// Required when counted and expected cash are different.
+  notes        String?
+  closedById   String?
+  closedBy     User?    @relation(fields: [closedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime @default(now())
 }

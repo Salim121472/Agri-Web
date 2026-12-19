@@ -9,11 +9,13 @@ import {
   formatCashCurrency,
   getOpeningCash,
 } from "@/data/payments/cashManagement";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
+import { useCashClosures } from "@/hooks/useCashClosures";
+import { useCloseCashDayMutation } from "@/redux/services/paymentsApi";
 import { todayISO } from "@/data/inventory/ledger";
 import { logAudit } from "@/data/audit-logs/auditLogs";
 import { formatDate } from "@/lib/format";
 import { useCashTransactions } from "@/hooks/useBusinessData";
-import { useLocalStore } from "@/hooks/useLocalStore";
 import { useAuthSession } from "@/hooks/useAuthSession";
 
 const inputClass =
@@ -21,7 +23,9 @@ const inputClass =
 
 export default function CloseCashDayView({ initialDate }: { initialDate?: string }) {
   const transactions = useCashTransactions();
-  const closures = useLocalStore(cashClosureStore);
+  // Closed days from the API (Module 13); closing a day saves it in the database for every device.
+  const { closures, fromApi } = useCashClosures();
+  const [closeOnApi, { isLoading: isClosing }] = useCloseCashDayMutation();
   const { session } = useAuthSession();
 
   const [date, setDate] = useState(initialDate ?? todayISO());
@@ -34,7 +38,7 @@ export default function CloseCashDayView({ initialDate }: { initialDate?: string
   const closed = closures.find((closure) => closure.date === date);
   const variance = (Number(counted) || 0) - summary.expectedTill;
 
-  function handleClose(event: FormEvent<HTMLFormElement>) {
+  async function handleClose(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
 
@@ -46,6 +50,20 @@ export default function CloseCashDayView({ initialDate }: { initialDate?: string
     }
     if (variance !== 0 && notes.trim().length < 5) {
       return setError("There is a difference. Please explain it in the notes.");
+    }
+
+    // POST /api/cash/closures: the API calculates the expected cash again and saves the count.
+    if (fromApi) {
+      try {
+        const { closure } = await closeOnApi({ date, countedCash, notes: notes.trim() || undefined }).unwrap();
+        // The figures the API saved (expected cash calculated again from the database).
+        logAudit(session?.name ?? "Unknown", "Cash day closed", `${date}: expected ${closure?.expectedCash ?? summary.expectedTill}, counted ${countedCash}, difference ${closure?.variance ?? variance}`);
+      } catch (closeError) {
+        return setError(getApiErrorMessage(closeError));
+      }
+      setCounted("");
+      setNotes("");
+      return;
     }
 
     cashClosureStore.save([
@@ -120,7 +138,7 @@ export default function CloseCashDayView({ initialDate }: { initialDate?: string
               </p>
             )}
             {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-            <button type="submit" className="h-10 rounded-lg bg-[#1E5A3B] px-5 text-xs font-semibold text-white">Close day</button>
+            <button type="submit" disabled={isClosing} className="h-10 rounded-lg bg-[#1E5A3B] px-5 text-xs font-semibold text-white">Close day</button>
           </>
         )}
       </form>

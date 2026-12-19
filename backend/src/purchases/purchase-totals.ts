@@ -28,13 +28,22 @@ export function purchaseTotal(purchase: Omit<PurchaseAmounts, 'paidAmount'>) {
   return roundMoney(purchaseSubtotal(purchase.items) - Number(purchase.discount) + Number(purchase.additionalCosts));
 }
 
-/** What is still owed on this invoice (before later supplier payments, Module 13). */
-export function purchaseBalanceDue(purchase: PurchaseAmounts) {
-  return roundMoney(Math.max(0, purchaseTotal(purchase) - Number(purchase.paidAmount)));
+/**
+ * What is still owed on this invoice: total − paid on the invoice − later supplier payments
+ * made for this invoice (Module 13, `paidLater`; 0 when not given).
+ */
+export function purchaseBalanceDue(purchase: PurchaseAmounts, paidLater = 0) {
+  return roundMoney(Math.max(0, purchaseTotal(purchase) - Number(purchase.paidAmount) - paidLater));
 }
 
-export function purchasePaymentStatus(purchase: PurchaseAmounts): 'Unpaid' | 'Partial' | 'Paid' {
-  const paid = Number(purchase.paidAmount);
+/** Paid on the invoice + later supplier payments for it (Module 13, `paidLater`). */
+export function purchasePaymentStatus(purchase: PurchaseAmounts, paidLater = 0): 'Unpaid' | 'Partial' | 'Paid' {
+  const paid = roundMoney(Number(purchase.paidAmount) + paidLater);
   if (paid <= 0) return 'Unpaid';
   return paid >= purchaseTotal(purchase) ? 'Paid' : 'Partial';
+}
+
+/** Total of the later supplier payments (Module 13) that were not reversed. */
+export function paidLaterTotal(payments: { amount: Amount; reversedAt: Date | null }[] = []) {
+  return roundMoney(payments.filter((payment) => !payment.reversedAt).reduce((total, payment) => total + Number(payment.amount), 0));
 }

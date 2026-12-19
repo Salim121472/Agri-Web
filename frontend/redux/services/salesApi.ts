@@ -8,10 +8,10 @@ import type { ApiSale, CancelSaleRequest, SaleInput } from "@/types/sales";
  *
  * Tags: completing or cancelling a sale reloads the sales ("Sale"), stock, batches and
  * movements ("Inventory", "Batch") because stock changed, and the customers ("Customer")
- * because their totals and credit balance changed.
+ * because their totals and credit balance changed, and the credit ledger ("CreditEntry", Module 12).
  */
 export const salesApi = authApi
-  .enhanceEndpoints({ addTagTypes: ["Sale", "Inventory", "Batch", "Customer"] })
+  .enhanceEndpoints({ addTagTypes: ["Sale", "Inventory", "Batch", "Customer", "CreditEntry"] })
   .injectEndpoints({
     endpoints: (builder) => ({
       // ─── Read ──────────────────────────────────────────────────────────
@@ -31,13 +31,13 @@ export const salesApi = authApi
       /** Completes a sale: stock is taken FEFO and the invoice number is given. */
       createSale: builder.mutation<ApiSale, SaleInput>({
         query: (body) => ({ url: "/sales", method: "POST", body }),
-        invalidatesTags: ["Sale", "Inventory", "Batch", "Customer"],
+        invalidatesTags: ["Sale", "Inventory", "Batch", "Customer", "CreditEntry"],
       }),
 
       /** Cancels a completed sale: stock goes back to the same batches. */
       cancelSale: builder.mutation<ApiSale, CancelSaleRequest>({
         query: ({ id, ...body }) => ({ url: `/sales/${id}/cancel`, method: "POST", body }),
-        invalidatesTags: ["Sale", "Inventory", "Batch", "Customer"],
+        invalidatesTags: ["Sale", "Inventory", "Batch", "Customer", "CreditEntry"],
       }),
     }),
   });

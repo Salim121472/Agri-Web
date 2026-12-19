@@ -12,25 +12,38 @@ import {
   formatLedgerAmount,
   type MoneyMethod,
 } from "@/data/credit-ledger/creditLedger";
+import { logAudit } from "@/data/audit-logs/auditLogs";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
 import { useBusinessSettings } from "@/hooks/useBusinessSettings";
 import { formatDate } from "@/lib/format";
 import { useCustomers } from "@/hooks/useBusinessData";
 import { useSaleList } from "@/hooks/useSaleList";
 import { useCreditEntries } from "@/hooks/useCreditEntries";
 import { useAuthSession } from "@/hooks/useAuthSession";
+import { useCustomerList } from "@/hooks/useCustomerList";
+import {
+  useAddOpeningBalanceMutation,
+  useGetCreditStatementQuery,
+  useRecordCustomerPaymentMutation,
+  useReverseCreditEntryMutation,
+} from "@/redux/services/creditLedgerApi";
 
 const inputClass =
   "h-10 w-full rounded-lg border border-[#DCE4DC] bg-white px-3 text-sm outline-none focus:border-[#1E5A3B]";
 
 export default function CreditLedgerView({ customerId }: { customerId?: string }) {
   const customers = useCustomers();
-  // Browser ledger + credit sales saved in the database (Module 11), and every sale for the receipt links.
+  // Ledger from the API (Module 12) + browser ledger of demo customers, and every sale for the receipt links.
   const entries = useCreditEntries();
+  const { apiIds } = useCustomerList();
+  const [recordOnApi, { isLoading: isSaving }] = useRecordCustomerPaymentMutation();
+  const [addOpeningOnApi, { isLoading: isAddingOpening }] = useAddOpeningBalanceMutation();
+  const [reverseOnApi, { isLoading: isReversing }] = useReverseCreditEntryMutation();
   const { sales } = useSaleList();
   // Invoice number → sale, so each credit sale opens its own receipt.
   const saleIds = new Map(sales.map((sale) => [sale.invoiceNumber, sale.id]));
   const settings = useBusinessSettings();
-  const { session } = useAuthSession();
+  const { session, can } = useAuthSession();
 
   const [selectedId, setSelectedId] = useState(customerId ?? "");
   const [amount, setAmount] = useState("");
@@ -40,20 +53,116 @@ export default function CreditLedgerView({ customerId }: { customerId?: string }
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
+  // Opening balance (old register) and reversing a wrong entry — database customers only.
+  const [openingAmount, setOpeningAmount] = useState("");
+  const [openingDate, setOpeningDate] = useState("");
+  const [openingNote, setOpeningNote] = useState("");
+  const [openingError, setOpeningError] = useState("");
+  const [reverseId, setReverseId] = useState("");
+  const [reverseReason, setReverseReason] = useState("");
+  const [reverseError, setReverseError] = useState("");
+
   const withCredit = customers
     .filter((customer) => customer.outstanding !== 0 || entries.some((entry) => entry.customerId === customer.id))
     .sort((a, b) => b.outstanding - a.outstanding);
   const totalReceivable = customers.reduce((total, customer) => total + Math.max(0, customer.outstanding), 0);
 
   const customer = customers.find((item) => item.id === selectedId);
+  const isApiCustomer = Boolean(customer && apiIds.has(customer.id));
   const statement = customer ? getCustomerStatement(customer.id, entries) : [];
-  const creditInvoices = statement.filter((row) => row.type === "Credit sale").map((row) => row.reference);
 
-  function handlePayment(event: FormEvent<HTMLFormElement>) {
+  // Database customers: only credit sales that still have an unpaid part (from the API).
+  const { data: apiStatement } = useGetCreditStatementQuery(selectedId, {
+    skip: !isApiCustomer || !can("credit.view"),
+  });
+  const creditInvoices = isApiCustomer
+    ? (apiStatement?.openInvoices ?? []).map((invoice) => invoice.invoiceNumber)
+    : statement.filter((row) => row.type === "Credit sale").map((row) => row.reference);
+
+  // Opening balances and reversals need "payments.view" (Owner, Manager, Accountant).
+  const canManage = isApiCustomer && can("payments.view");
+  const hasOpeningBalance = statement.some((row) => row.type === "Opening balance" && !row.reversed);
+  const reverseRow = statement.find((row) => row.entryId && row.entryId === reverseId);
+
+  function selectCustomer(id: string) {
+    setSelectedId(id);
+    setError("");
+    setMessage("");
+    setOpeningError("");
+    setReverseId("");
+    setReverseReason("");
+    setReverseError("");
+  }
+
+  /** POST /api/credit-ledger/opening-balances — what the customer owed before this system. */
+  async function handleOpeningBalance(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setOpeningError("");
+    setMessage("");
+
+    try {
+      const saved = await addOpeningOnApi({
+        customerId: selectedId,
+        amount: Number(openingAmount),
+        date: openingDate || undefined,
+        note: openingNote.trim() || undefined,
+      }).unwrap();
+
+      logAudit(session?.name ?? "Unknown", "Opening balance added", `${saved.reference}: Rs. ${Number(openingAmount).toLocaleString("en-PK")} for ${customer?.name ?? "customer"}`);
+      // The form hides once the customer has an opening balance, so the message shows under the payment form.
+      setMessage(`Opening balance ${saved.reference} added.`);
+      setOpeningAmount("");
+      setOpeningDate("");
+      setOpeningNote("");
+    } catch (openingFailure) {
+      setOpeningError(getApiErrorMessage(openingFailure));
+    }
+  }
+
+  /** POST /api/credit-ledger/entries/:id/reverse — undo a wrong payment or opening balance. Nothing is deleted. */
+  async function handleReverse() {
+    setReverseError("");
+    if (reverseReason.trim().length < 5) return setReverseError("Please enter a clear reason.");
+
+    try {
+      const reversed = await reverseOnApi({ id: reverseId, reason: reverseReason.trim() }).unwrap();
+      logAudit(session?.name ?? "Unknown", `${reversed.type} reversed`, `${reversed.reference}: ${reverseReason.trim()}`);
+      setReverseId("");
+      setReverseReason("");
+      setMessage(`${reversed.reference} was reversed.`);
+    } catch (reverseFailure) {
+      setReverseError(getApiErrorMessage(reverseFailure));
+    }
+  }
+
+  async function handlePayment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
     setMessage("");
 
+    // Database customer: POST /api/credit-ledger/payments (the API checks the balance and gives the PAY- number).
+    if (isApiCustomer) {
+      try {
+        const saved = await recordOnApi({
+          customerId: selectedId,
+          amount: Number(amount),
+          method,
+          invoiceNumber: invoice || undefined,
+          note: note.trim() || undefined,
+        }).unwrap();
+
+        logAudit(session?.name ?? "Unknown", "Customer payment received", `${saved.reference}: Rs. ${Number(amount).toLocaleString("en-PK")} (${method})`);
+        setMessage(`Payment ${saved.reference} recorded.`);
+        setAmount("");
+        setInvoice("");
+        setNote("");
+      } catch (paymentError) {
+        setError(getApiErrorMessage(paymentError));
+      }
+      return;
+    }
+
+    // Demo customer: saved in the browser as before.
     const result = recordCustomerPayment({
       customerId: selectedId,
       amount: Number(amount),
@@ -108,11 +217,7 @@ export default function CreditLedgerView({ customerId }: { customerId?: string }
               <li key={item.id}>
                 <button
                   type="button"
-                  onClick={() => {
-                    setSelectedId(item.id);
-                    setError("");
-                    setMessage("");
-                  }}
+                  onClick={() => selectCustomer(item.id)}
                   className={`flex w-full items-center justify-between gap-3 border-b border-[#F0F2EF] px-4 py-3 text-left text-sm ${selectedId === item.id ? "bg-[#E8F3EA]" : "hover:bg-[#F7F9F7]"}`}
                 >
                   <span>
@@ -175,6 +280,19 @@ export default function CreditLedgerView({ customerId }: { customerId?: string }
                         <td className="px-3 py-2">{row.type}</td>
                         <td className="px-3 py-2 text-xs text-[#58695D]">
                           {[row.method, row.invoiceNumber && row.type === "Payment" ? `for ${row.invoiceNumber}` : "", row.dueDate ? `due ${formatDate(row.dueDate)}` : "", row.note].filter(Boolean).join(" · ")}
+                          {canManage && row.entryId && !row.reversed && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReverseId(row.entryId ?? "");
+                                setReverseReason("");
+                                setReverseError("");
+                              }}
+                              className="no-print ml-2 font-semibold text-[#A34E45] hover:underline"
+                            >
+                              Reverse
+                            </button>
+                          )}
                         </td>
                         <td className={`px-3 py-2 font-semibold ${row.amount < 0 ? "text-[#287B4B]" : ""}`}>{formatLedgerAmount(row.amount)}</td>
                         <td className="px-3 py-2 font-bold">{formatLedgerCurrency(row.balance)}</td>
@@ -187,6 +305,27 @@ export default function CreditLedgerView({ customerId }: { customerId?: string }
                 </table>
               </div>
             </section>
+
+            {reverseRow && (
+              <section className="no-print space-y-3 rounded-xl border border-[#E7C2BD] bg-white p-4">
+                <p className="text-sm font-semibold text-[#A34E45]">
+                  Reverse {reverseRow.type.toLowerCase()} {reverseRow.reference} ({formatLedgerCurrency(reverseRow.amount)})
+                </p>
+                <p className="text-xs text-[#718075]">
+                  The entry is kept for records and a reversal line is added, so the balance goes back. Use this only for a mistake.
+                </p>
+                <textarea rows={2} value={reverseReason} onChange={(e) => setReverseReason(e.target.value)} placeholder="Reason (required)" className="w-full rounded-lg border border-[#DCE4DC] p-2 text-sm" />
+                {reverseError && <p role="alert" className="text-xs text-red-600">{reverseError}</p>}
+                <div className="flex gap-2">
+                  <button type="button" disabled={isReversing} onClick={handleReverse} className="h-10 rounded-lg bg-[#A34E45] px-4 text-xs font-semibold text-white">
+                    Reverse entry
+                  </button>
+                  <button type="button" onClick={() => setReverseId("")} className="h-10 rounded-lg border border-[#DCE4DC] bg-white px-4 text-xs font-semibold text-[#26392B]">
+                    Keep it
+                  </button>
+                </div>
+              </section>
+            )}
 
             <form onSubmit={handlePayment} className="no-print space-y-3 rounded-xl border border-[#DCE4DC] bg-white p-5">
               <h3 className="text-sm font-semibold">Record payment from {customer.name}</h3>
@@ -217,8 +356,31 @@ export default function CreditLedgerView({ customerId }: { customerId?: string }
               </div>
               {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
               {message && <p role="status" className="text-sm text-[#1E5A3B]">{message}</p>}
-              <button type="submit" className="h-10 rounded-lg bg-[#1E5A3B] px-5 text-xs font-semibold text-white">Save payment</button>
+              <button type="submit" disabled={isSaving} className="h-10 rounded-lg bg-[#1E5A3B] px-5 text-xs font-semibold text-white">Save payment</button>
             </form>
+
+            {canManage && !hasOpeningBalance && (
+              <form onSubmit={handleOpeningBalance} className="no-print space-y-3 rounded-xl border border-[#DCE4DC] bg-white p-5">
+                <h3 className="text-sm font-semibold">Opening balance for {customer.name}</h3>
+                <p className="text-xs text-[#718075]">What this customer already owed before using this system (old register). Only one per customer.</p>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                  <label className="space-y-1 text-xs font-semibold">
+                    <span className="block">Amount (Rs.) *</span>
+                    <input type="number" min={1} step="0.01" required value={openingAmount} onChange={(e) => setOpeningAmount(e.target.value)} className={inputClass} />
+                  </label>
+                  <label className="space-y-1 text-xs font-semibold">
+                    <span className="block">Date (optional)</span>
+                    <input type="date" value={openingDate} onChange={(e) => setOpeningDate(e.target.value)} className={inputClass} />
+                  </label>
+                  <label className="space-y-1 text-xs font-semibold">
+                    <span className="block">Note</span>
+                    <input value={openingNote} onChange={(e) => setOpeningNote(e.target.value)} placeholder="Balance carried from old register" className={inputClass} />
+                  </label>
+                </div>
+                {openingError && <p role="alert" className="text-sm text-red-600">{openingError}</p>}
+                <button type="submit" disabled={isAddingOpening} className="h-10 rounded-lg bg-[#1E5A3B] px-5 text-xs font-semibold text-white">Save opening balance</button>
+              </form>
+            )}
           </div>
         ) : (
           <section className="rounded-xl border border-dashed border-[#CBD5C8] bg-white p-10 text-center text-sm text-[#718075]">
