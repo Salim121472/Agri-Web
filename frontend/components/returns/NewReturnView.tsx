@@ -5,12 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 
-import { saleStore } from "@/data/sales/sales";
-import { purchaseStore } from "@/data/purchases/purchases";
-import { supplierStore } from "@/data/suppliers/suppliers";
 import { getBatchBalance } from "@/data/inventory/ledger";
 import {
-  returnStore,
   returnKinds,
   refundMethods,
   resolutionLabels,
@@ -27,11 +23,17 @@ import {
   getSaleReturnLines,
   getPurchaseReturnLines,
 } from "@/data/returns/returnActions";
+import { logAudit } from "@/data/audit-logs/auditLogs";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
 import { formatDate } from "@/lib/format";
 import { useInventory } from "@/hooks/useInventory";
 import { useProducts } from "@/hooks/useProducts";
-import { useLocalStore } from "@/hooks/useLocalStore";
+import { useSaleList } from "@/hooks/useSaleList";
+import { usePurchaseList } from "@/hooks/usePurchaseList";
+import { useSupplierList } from "@/hooks/useSupplierList";
+import { useReturnList } from "@/hooks/useReturnList";
 import { useAuthSession } from "@/hooks/useAuthSession";
+import { useCreateReturnMutation, useGetReturnSourceQuery } from "@/redux/services/returnsApi";
 
 const inputClass =
   "h-10 w-full rounded-lg border border-[#DCE4DC] bg-white px-3 text-sm outline-none focus:border-[#1E5A3B] focus:ring-2 focus:ring-[#1E5A3B]/10 disabled:bg-[#F5F7F5]";
@@ -43,10 +45,12 @@ export default function NewReturnView() {
   const { session } = useAuthSession();
   const inventory = useInventory();
   const products = useProducts();
-  const sales = useLocalStore(saleStore);
-  const purchases = useLocalStore(purchaseStore);
-  const suppliers = useLocalStore(supplierStore);
-  const returns = useLocalStore(returnStore);
+  // Sales, purchases and suppliers from the API (Modules 11, 9, 8), then the browser-saved demo records.
+  const { sales, apiIds: saleApiIds } = useSaleList();
+  const { purchases, apiIds: purchaseApiIds } = usePurchaseList();
+  const { suppliers } = useSupplierList();
+  const { returns } = useReturnList();
+  const [createOnApi, { isLoading: isSaving }] = useCreateReturnMutation();
 
   const [type, setType] = useState<ReturnKind>("Customer return");
   const [sourceId, setSourceId] = useState("");
@@ -75,8 +79,20 @@ export default function NewReturnView() {
   const sale = isCustomerReturn ? sales.find((item) => item.id === sourceId) : undefined;
   const purchase = isCustomerReturn ? undefined : purchases.find((item) => item.id === sourceId);
 
+  // Database document: GET /api/returns/source gives its lines and how many units can still be returned.
+  const isApiSource = isCustomerReturn ? saleApiIds.has(sourceId) : purchaseApiIds.has(sourceId);
+  const { currentData: apiSource, error: sourceError } = useGetReturnSourceQuery(
+    { type, sourceId },
+    { skip: !isApiSource, refetchOnMountOrArgChange: true }
+  );
+
   // Lines of the selected document with how many units can still be returned.
   const lines = useMemo(() => {
+    if (isApiSource) {
+      return (apiSource?.lines ?? []).map((item) => ({ ...item, key: `${item.productId}|${item.batchId}` }));
+    }
+
+    // Demo document saved in the browser: calculated here as before.
     const productNames = new Map(products.map((product) => [product.id, `${product.name} ${product.pack}`]));
     const raw = sale
       ? getSaleReturnLines(sale)
@@ -97,7 +113,7 @@ export default function NewReturnView() {
         inStock,
       };
     });
-  }, [sale, purchase, products, inventory, returns, sourceId, isCustomerReturn]);
+  }, [isApiSource, apiSource, sale, purchase, products, inventory, returns, sourceId, isCustomerReturn]);
 
   const line = lines.find((item) => item.key === lineKey);
   const parsedQty = Number(quantity);
@@ -124,11 +140,38 @@ export default function NewReturnView() {
     setError("");
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  /** Database document: POST /api/returns. Demo document: saved in the browser as before. */
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
 
     if (!line) return setError("Select the original document and the product line.");
+
+    if (isApiSource) {
+      if (reason.trim().length < 5) return setError("Please enter a clear reason (at least 5 characters).");
+      try {
+        const saved = await createOnApi({
+          type,
+          sourceId,
+          items: [
+            {
+              productId: line.productId,
+              batchId: line.batchId,
+              quantity: parsedQty,
+              ...(isCustomerReturn ? { condition } : {}),
+            },
+          ],
+          reason: reason.trim(),
+          resolution,
+          ...(resolution === "Refund" ? { refundMethod } : {}),
+        }).unwrap();
+        logAudit(session?.name ?? "Unknown", "Return requested", `${saved.returnNumber} (${saved.type}) for ${saved.reference}: ${parsedQty} × ${line.productName}, ${formatReturnCurrency(saved.value)}`);
+        router.push(`/dashboard/returns?view=details&id=${encodeURIComponent(saved.id)}`);
+      } catch (saveError) {
+        setError(getApiErrorMessage(saveError));
+      }
+      return;
+    }
 
     const result = createReturn({
       type,
@@ -273,10 +316,10 @@ export default function NewReturnView() {
           </dl>
         </section>
 
-        {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+        {(error || sourceError) && <p role="alert" className="text-sm text-red-600">{error || getApiErrorMessage(sourceError)}</p>}
 
         <div className="flex flex-wrap gap-3">
-          <button type="submit" className="h-10 rounded-lg bg-[#1E5A3B] px-6 text-xs font-semibold text-white hover:bg-[#174A31]">
+          <button type="submit" disabled={isSaving} className="h-10 rounded-lg bg-[#1E5A3B] px-6 text-xs font-semibold text-white hover:bg-[#174A31]">
             Save return for approval
           </button>
           <Link href="/dashboard/returns" className="inline-flex h-10 items-center rounded-lg border border-[#DCE4DC] px-6 text-xs font-semibold">

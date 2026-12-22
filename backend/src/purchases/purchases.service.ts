@@ -19,6 +19,8 @@ import {
   purchasePaymentStatus,
   purchaseSubtotal,
   purchaseTotal,
+  returnCreditFilter,
+  returnCreditTotal,
   roundMoney,
 } from './purchase-totals';
 
@@ -48,6 +50,8 @@ const purchaseInclude = {
   cancelledBy: { select: { name: true } },
   // Module 13: later supplier payments made for this invoice.
   supplierPayments: { select: { amount: true, reversedAt: true } },
+  // Module 14: supplier returns taken off this invoice.
+  returns: { where: returnCreditFilter, select: { items: { select: { value: true } } } },
 } satisfies Prisma.PurchaseInclude;
 
 type PurchaseRecord = Prisma.PurchaseGetPayload<{ include: typeof purchaseInclude }>;
@@ -483,6 +487,7 @@ export class PurchasesService {
     const subtotal = purchaseSubtotal(purchase.items);
     const total = purchaseTotal(purchase);
     const paidLater = paidLaterTotal(purchase.supplierPayments);
+    const returnCredit = returnCreditTotal(purchase.returns);
 
     return {
       id: purchase.id,
@@ -521,9 +526,11 @@ export class PurchasesService {
       total,
       /** Paid later for this invoice with supplier payments (Module 13), reversed ones not counted. */
       paidLater,
-      /** Still owed on this invoice: total − paid on the invoice − paid later. */
-      balanceDue: purchaseBalanceDue(purchase, paidLater),
-      paymentStatus: purchasePaymentStatus(purchase, paidLater),
+      /** Taken off this invoice by approved supplier returns (Module 14). */
+      returnCredit,
+      /** Still owed on this invoice: total − paid on the invoice − paid later − return credit. */
+      balanceDue: purchaseBalanceDue(purchase, paidLater + returnCredit),
+      paymentStatus: purchasePaymentStatus(purchase, paidLater + returnCredit),
       totalQuantity: purchase.items.reduce((sum, item) => sum + item.quantity, 0),
 
       // Who did what, and when.

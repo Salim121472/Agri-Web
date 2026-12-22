@@ -42,17 +42,14 @@ export type CreditEntry = {
   entryId?: string;
 };
 
-const seedEntries: CreditEntry[] = [
-  { id: "c-1", customerId: "1", date: "2026-09-30", reference: "OPEN-C-001", type: "Opening balance", amount: 50000, note: "Balance carried from old register" },
-  { id: "c-2", customerId: "1", date: "2026-10-04", reference: "PAY-0082", type: "Payment", amount: -15000, method: "Cash" },
-  { id: "c-3", customerId: "2", date: "2026-09-30", reference: "OPEN-C-002", type: "Opening balance", amount: 25000, note: "Balance carried from old register" },
-  { id: "c-4", customerId: "2", date: "2026-10-07", reference: "PAY-0090", type: "Payment", amount: -25000, method: "Bank" },
-  { id: "c-5", customerId: "3", date: "2026-09-30", reference: "OPEN-C-003", type: "Opening balance", amount: 97000, note: "Balance carried from old register" },
-  { id: "c-6", customerId: "3", date: "2026-10-05", reference: "PAY-0086", type: "Payment", amount: -15000, method: "Cash" },
-];
+/**
+ * Browser-saved ledger entries. Empty: the real ledger comes from the database
+ * (GET /api/credit-ledger/entries, Module 12). The demo entries were removed.
+ */
+const seedEntries: CreditEntry[] = [];
 
 export const creditStore = createLocalStore<CreditEntry[]>(
-  "agribusiness-demo-credit-v2",
+  "agribusiness-demo-credit-v3",
   seedEntries,
   Array.isArray
 );

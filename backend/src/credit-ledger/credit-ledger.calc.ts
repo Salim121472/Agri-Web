@@ -9,6 +9,7 @@ import { roundMoney } from '../sales/sale-totals';
  *   + credit sale (unpaid part)        − sale cancelled (that part again)
  *   + opening balance                  − opening balance reversed
  *   − payment                          + payment reversed
+ *   − return credit (Module 14: approved customer return taken off the balance)
  * Positive = the customer owes the shop. Negative = the customer has paid in advance.
  */
 
@@ -48,12 +49,26 @@ export type LedgerEntry = {
   reverseReason: string | null;
 };
 
+/** An approved customer return settled as credit (Module 14). */
+export type LedgerReturn = {
+  id: string;
+  returnNumber: string;
+  customerId: string;
+  saleId: string;
+  invoiceNumber: string;
+  amount: number;
+  completedAt: Date;
+  reason: string;
+  approvedBy: string | null;
+};
+
 /** Same words as CreditEntryType in the frontend (data/credit-ledger/creditLedger.ts), plus the two reversals. */
 export type LedgerRowType =
   | 'Opening balance'
   | 'Credit sale'
   | 'Payment'
   | 'Sale cancelled'
+  | 'Return credit'
   | 'Payment reversed'
   | 'Opening balance reversed';
 
@@ -111,7 +126,7 @@ export const localIsoDate = (date: Date) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
 /** Every ledger row of the given sales and entries, oldest first. */
-export function buildRows(sales: LedgerSale[], entries: LedgerEntry[]): LedgerRow[] {
+export function buildRows(sales: LedgerSale[], entries: LedgerEntry[], returns: LedgerReturn[] = []): LedgerRow[] {
   const rows: LedgerRow[] = [];
 
   for (const sale of sales) {
@@ -184,6 +199,23 @@ export function buildRows(sales: LedgerSale[], entries: LedgerEntry[]): LedgerRo
     }
   }
 
+  for (const item of returns) {
+    if (item.amount <= 0) continue;
+    rows.push({
+      id: `return-${item.id}`,
+      customerId: item.customerId,
+      date: localIsoDate(item.completedAt),
+      reference: item.returnNumber,
+      type: 'Return credit',
+      amount: -item.amount,
+      invoiceNumber: item.invoiceNumber,
+      saleId: item.saleId,
+      note: item.reason,
+      ...(item.approvedBy ? { recordedBy: item.approvedBy } : {}),
+      at: item.completedAt.toISOString(),
+    });
+  }
+
   return rows.sort((a, b) => a.date.localeCompare(b.date) || a.at.localeCompare(b.at));
 }
 
@@ -198,11 +230,16 @@ export function withRunningBalance(rows: LedgerRow[]) {
 
 /**
  * Balance, open invoices and next due date of ONE customer.
- * Payments made for an invoice go to that invoice first; general payments (and anything
+ * Payments (and return credits) made for an invoice go to that invoice first; general payments (and anything
  * left over) pay the oldest debt first: opening balance, then credit sales by date.
  */
-export function summarize(sales: LedgerSale[], entries: LedgerEntry[], today: string): LedgerSummary {
-  const balance = roundMoney(buildRows(sales, entries).reduce((total, row) => total + row.amount, 0));
+export function summarize(
+  sales: LedgerSale[],
+  entries: LedgerEntry[],
+  today: string,
+  returns: LedgerReturn[] = [],
+): LedgerSummary {
+  const balance = roundMoney(buildRows(sales, entries, returns).reduce((total, row) => total + row.amount, 0));
 
   type Debt = { saleId: string | null; date: string; at: string; amount: number; remaining: number; sale?: LedgerSale };
   const debts: Debt[] = [
@@ -227,7 +264,11 @@ export function summarize(sales: LedgerSale[], entries: LedgerEntry[], today: st
       })),
   ].sort((a, b) => a.date.localeCompare(b.date) || a.at.localeCompare(b.at));
 
-  const payments = entries.filter((entry) => entry.type === 'PAYMENT' && !entry.reversedAt);
+  // Money paid, and goods returned for credit, both lower the debt.
+  const payments: { saleId: string | null; amount: number }[] = [
+    ...entries.filter((entry) => entry.type === 'PAYMENT' && !entry.reversedAt),
+    ...returns,
+  ];
   let unassigned = 0;
 
   // 1. Payments for a specific invoice.

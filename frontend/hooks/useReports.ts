@@ -1,7 +1,6 @@
 import { useMemo } from "react";
 
 import { getSaleTotal } from "@/data/sales/sales";
-import { returnStore } from "@/data/returns/returns";
 import { expenseStore } from "@/data/expenses/expenses";
 import { todayISO } from "@/data/inventory/ledger";
 import type { ReportSources } from "@/data/reports/reportDetails";
@@ -9,6 +8,7 @@ import type { TrendPoint } from "@/types/charts";
 import { useLocalStore } from "@/hooks/useLocalStore";
 import { usePurchaseList } from "@/hooks/usePurchaseList";
 import { useSaleList } from "@/hooks/useSaleList";
+import { useReturnList } from "@/hooks/useReturnList";
 import { useCreditEntries } from "@/hooks/useCreditEntries";
 import { useProducts } from "@/hooks/useProducts";
 import { useInventory } from "@/hooks/useInventory";
@@ -18,7 +18,7 @@ import { useCustomers } from "@/hooks/useBusinessData";
 /** Every record the reports are built from. Updates when any of them changes. */
 export function useReportSources(): ReportSources {
   const { sales } = useSaleList();
-  const returns = useLocalStore(returnStore);
+  const { returns } = useReturnList();
   const { purchases } = usePurchaseList();
   const creditEntries = useCreditEntries();
   const expenses = useLocalStore(expenseStore);
@@ -36,7 +36,7 @@ export function useReportSources(): ReportSources {
 /** Net sales per day (completed sales − approved customer returns) for the last `days` days, oldest first. */
 export function useSalesTrend(days = 14): TrendPoint[] {
   const { sales } = useSaleList();
-  const returns = useLocalStore(returnStore);
+  const { returns } = useReturnList();
 
   return useMemo(() => {
     const today = todayISO();

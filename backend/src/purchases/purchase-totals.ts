@@ -43,6 +43,19 @@ export function purchasePaymentStatus(purchase: PurchaseAmounts, paidLater = 0):
   return paid >= purchaseTotal(purchase) ? 'Paid' : 'Partial';
 }
 
+/**
+ * Value of the supplier returns settled as credit (Module 14). Pass only completed CREDIT returns
+ * (see returnCreditFilter). Like a later payment, it lowers what is owed.
+ */
+export function returnCreditTotal(returns: { items: { value: Amount }[] }[] = []) {
+  return roundMoney(
+    returns.reduce((total, item) => total + item.items.reduce((sum, line) => sum + Number(line.value), 0), 0),
+  );
+}
+
+/** Prisma filter for the returns that returnCreditTotal() counts. */
+export const returnCreditFilter = { status: 'COMPLETED', resolution: 'CREDIT' } as const;
+
 /** Total of the later supplier payments (Module 13) that were not reversed. */
 export function paidLaterTotal(payments: { amount: Amount; reversedAt: Date | null }[] = []) {
   return roundMoney(payments.filter((payment) => !payment.reversedAt).reduce((total, payment) => total + Number(payment.amount), 0));

@@ -10,6 +10,7 @@ import {
   summarize,
   withRunningBalance,
   type LedgerEntry,
+  type LedgerReturn,
   type LedgerRow,
   type LedgerSale,
   type LedgerSummary,
@@ -61,13 +62,26 @@ const entryInclude = {
   reversedBy: { select: { name: true } },
 } satisfies Prisma.CustomerCreditEntryInclude;
 
+/** Approved customer returns settled as credit (Module 14). */
+const returnSelect = {
+  id: true,
+  returnNumber: true,
+  saleId: true,
+  reason: true,
+  completedAt: true,
+  createdAt: true,
+  completedBy: { select: { name: true } },
+  sale: { select: { invoiceNumber: true, customerId: true } },
+  items: { select: { value: true } },
+} satisfies Prisma.ReturnSelect;
+
 type Db = Prisma.TransactionClient | PrismaService;
 
 /**
  * Module 12 — Customer Credit / Udhaar.
  *
  * - Credit is a list of money records, never a balance typed in or edited:
- *   credit sales (Module 11) + opening balances − payments.
+ *   credit sales (Module 11) + opening balances − payments − return credits (Module 14).
  * - Every payment belongs to a customer and may name the credit sale (invoice) it pays.
  *   Partial payments are allowed; a payment can never be more than what is owed
  *   (in total, and for the invoice it names).
@@ -88,14 +102,14 @@ export class CreditLedgerService {
     const data = await this.load(db, customerIds);
     const today = this.todayIso();
     const result = new Map<string, LedgerSummary>();
-    for (const id of customerIds) result.set(id, summarize(data.salesOf(id), data.entriesOf(id), today));
+    for (const id of customerIds) result.set(id, summarize(data.salesOf(id), data.entriesOf(id), today, data.returnsOf(id)));
     return result;
   }
 
   /** Ledger lines of one customer, newest first (for the customer details page). */
   async rowsOf(customerId: string) {
     const data = await this.load(this.prisma, [customerId]);
-    return withRunningBalance(buildRows(data.salesOf(customerId), data.entriesOf(customerId)))
+    return withRunningBalance(buildRows(data.salesOf(customerId), data.entriesOf(customerId), data.returnsOf(customerId)))
       .reverse()
       .map((row) => this.toClient(row));
   }
@@ -107,7 +121,11 @@ export class CreditLedgerService {
     const search = query.search;
     const customers = await this.prisma.customer.findMany({
       where: {
-        OR: [{ sales: { some: { paymentMethod: 'CREDIT' } } }, { creditEntries: { some: {} } }],
+        OR: [
+          { sales: { some: { paymentMethod: 'CREDIT' } } },
+          { creditEntries: { some: {} } },
+          { sales: { some: { returns: { some: { status: 'COMPLETED', resolution: 'CREDIT' } } } } },
+        ],
         ...(search
           ? {
               AND: [
@@ -165,18 +183,23 @@ export class CreditLedgerService {
     };
   }
 
-  /** Every ledger line (credit sales, cancellations, opening balances, payments, reversals), oldest first. */
+  /** Every ledger line (credit sales, cancellations, opening balances, payments, reversals, return credits), oldest first. */
   async entries(query: ListEntriesQuery) {
     if (query.customerId) await this.findCustomerOrFail(query.customerId);
     const data = await this.load(this.prisma, query.customerId ? [query.customerId] : undefined);
-    return buildRows(data.allSales, data.allEntries).map((row) => this.toClient(row));
+    return buildRows(data.allSales, data.allEntries, data.allReturns).map((row) => this.toClient(row));
   }
 
   /** One customer's statement: running balance, open invoices and what the printout needs. */
   async statement(customerId: string) {
     const customer = await this.findCustomerOrFail(customerId);
     const data = await this.load(this.prisma, [customerId]);
-    const summary = summarize(data.salesOf(customerId), data.entriesOf(customerId), this.todayIso());
+    const summary = summarize(
+      data.salesOf(customerId),
+      data.entriesOf(customerId),
+      this.todayIso(),
+      data.returnsOf(customerId),
+    );
     const shop = await this.prisma.businessSetting.findUnique({ where: { id: 1 }, select: { shopName: true } });
     const creditLimit = Number(customer.creditLimit);
 
@@ -197,9 +220,9 @@ export class CreditLedgerService {
       /** Credit sales still (partly) unpaid, oldest first — the "For invoice" choices. */
       openInvoices: summary.openInvoices,
       /** Oldest first, with the running balance after each line. */
-      rows: withRunningBalance(buildRows(data.salesOf(customerId), data.entriesOf(customerId))).map((row) =>
-        this.toClient(row),
-      ),
+      rows: withRunningBalance(
+        buildRows(data.salesOf(customerId), data.entriesOf(customerId), data.returnsOf(customerId)),
+      ).map((row) => this.toClient(row)),
       shopName: shop?.shopName ?? null,
       printedAt: new Date().toISOString(),
     };
@@ -353,10 +376,10 @@ export class CreditLedgerService {
 
   // ─── Helpers ─────────────────────────────────────────────────────────────
 
-  /** Credit sales and typed entries of the given customers (or of everyone). */
+  /** Credit sales, typed entries and return credits of the given customers (or of everyone). */
   private async load(db: Db, customerIds?: string[]) {
     const customerFilter = customerIds ? { customerId: { in: customerIds } } : { customerId: { not: null } };
-    const [sales, entries] = await Promise.all([
+    const [sales, entries, returns] = await Promise.all([
       db.sale.findMany({
         where: { paymentMethod: 'CREDIT', ...customerFilter },
         select: saleSelect,
@@ -366,6 +389,11 @@ export class CreditLedgerService {
         where: customerIds ? { customerId: { in: customerIds } } : {},
         include: entryInclude,
         orderBy: { createdAt: 'asc' },
+      }),
+      db.return.findMany({
+        where: { type: 'CUSTOMER_RETURN', status: 'COMPLETED', resolution: 'CREDIT', sale: customerFilter },
+        select: returnSelect,
+        orderBy: { completedAt: 'asc' },
       }),
     ]);
 
@@ -384,12 +412,25 @@ export class CreditLedgerService {
       cancelReason: sale.cancelReason,
     }));
     const allEntries: LedgerEntry[] = entries.map((entry) => this.toLedgerEntry(entry));
+    const allReturns: LedgerReturn[] = returns.map((item) => ({
+      id: item.id,
+      returnNumber: item.returnNumber,
+      customerId: item.sale?.customerId as string,
+      saleId: item.saleId as string,
+      invoiceNumber: item.sale?.invoiceNumber ?? '',
+      amount: roundMoney(item.items.reduce((total, line) => total + Number(line.value), 0)),
+      completedAt: item.completedAt ?? item.createdAt,
+      reason: item.reason,
+      approvedBy: item.completedBy?.name ?? null,
+    }));
 
     return {
       allSales,
       allEntries,
+      allReturns,
       salesOf: (id: string) => allSales.filter((sale) => sale.customerId === id),
       entriesOf: (id: string) => allEntries.filter((entry) => entry.customerId === id),
+      returnsOf: (id: string) => allReturns.filter((item) => item.customerId === id),
     };
   }
 

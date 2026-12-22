@@ -8,7 +8,6 @@ import PageHeader from "@/components/ui/PageHeader";
 import DataTable, { type TableColumn } from "@/components/ui/DataTable";
 import StatusBadge from "@/components/ui/StatusBadge";
 import {
-  returnStore,
   returnKinds,
   returnStatuses,
   returnStatusTones,
@@ -16,7 +15,7 @@ import {
   type ReturnRecord,
 } from "@/data/returns/returns";
 import { formatDate } from "@/lib/format";
-import { useLocalStore } from "@/hooks/useLocalStore";
+import { useReturnList } from "@/hooks/useReturnList";
 
 const inputClass =
   "h-10 w-full rounded-lg border border-[#DCE4DC] bg-white px-3 text-sm outline-none focus:border-[#1E5A3B]";
@@ -37,7 +36,8 @@ const columns: TableColumn<ReturnRecord>[] = [
 ];
 
 export default function ReturnsView() {
-  const returns = useLocalStore(returnStore);
+  // Returns from the API (Module 14), then the browser-saved demo returns.
+  const { returns } = useReturnList();
   const [search, setSearch] = useState("");
   const [type, setType] = useState("All");
   const [status, setStatus] = useState("All");
@@ -54,7 +54,8 @@ export default function ReturnsView() {
           .includes(query))
   );
 
-  const pendingCount = returns.filter((record) => record.status === "Pending").length;
+  // A return with several products has several rows ("<id>#2"…) but counts once.
+  const pendingCount = returns.filter((record) => record.status === "Pending" && !record.id.includes("#")).length;
 
   const filters = [
     { label: "Type", value: type, set: setType, options: returnKinds },

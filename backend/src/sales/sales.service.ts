@@ -5,6 +5,7 @@ import type { AuthUser } from '../common/auth-user';
 import { CreditLedgerService } from '../credit-ledger/credit-ledger.service';
 import type { SalePaymentMethod, SaleStatus } from '../generated/prisma/enums';
 import { Prisma } from '../generated/prisma/client';
+import { PAYMENTS_LOCK } from '../payments/payments.dates';
 import { PrismaService } from '../prisma/prisma.service';
 import { hasPermission } from '../users/permissions';
 import type {
@@ -36,8 +37,11 @@ export const WALK_IN = 'Walk-in customer';
 
 const DEFAULT_LIST_LIMIT = 500;
 
-/** One sale at a time: invoice numbers never clash and two counters can never sell the same units. */
-const SALES_LOCK = 'pos-sales-module-11';
+/**
+ * One sale at a time: invoice numbers never clash and two counters can never sell the same units.
+ * Stock adjustments (Module 7) use the same lock, so a sale and an adjustment can never take the same units.
+ */
+export const SALES_LOCK = 'pos-sales-module-11';
 
 /** Everything a sale response shows, loaded in one query. */
 const saleInclude = {
@@ -67,6 +71,8 @@ type SaleRecord = Prisma.SaleGetPayload<{ include: typeof saleInclude }>;
  *   customer's credit limit. The unpaid part is what the credit ledger (Module 12) collects.
  * - Sales are never deleted. Cancelling (needs "sales.cancel") puts the stock back on the
  *   same batches with SALE_CANCELLED rows, and the credit amount no longer counts.
+ * - Cash cannot be taken or refunded on a cash day that is already closed (Module 13).
+ *   Bank, card and unpaid credit sales do not touch the till, so they still work.
  * - Subtotal, total, cost and profit are calculated from the lines, never stored.
  *   Batch costs and profit are shown only to roles with "products.cost".
  */
@@ -177,6 +183,9 @@ export class SalesService {
       async (tx) => {
         await tx.$executeRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext(${SALES_LOCK}))`;
 
+        // Cash taken at the counter cannot go into a day that is already closed.
+        if (this.tillCash(dto.paymentMethod, paidAmount) > 0) await this.assertCashDayOpen(tx, today);
+
         // Credit limit, checked inside the lock so two credit sales cannot pass it together.
         if (isCredit && customer) {
           const limit = Number(customer.creditLimit);
@@ -280,6 +289,18 @@ export class SalesService {
       });
       if (sale.status !== 'COMPLETED') throw new BadRequestException('Only completed sales can be cancelled.');
 
+      // Returned items (Module 14) would come back to stock, and be paid back, twice.
+      const returns = await tx.return.count({ where: { saleId: id, status: { not: 'REJECTED' } } });
+      if (returns > 0) {
+        throw new BadRequestException(
+          'This invoice has returns. Handle the remaining items with a customer return instead of cancelling.',
+        );
+      }
+
+      // The refund leaves the till today, so today's cash day must still be open.
+      const paid = sale.paymentMethod === 'CREDIT' ? Number(sale.paidAmount) : saleTotal(sale);
+      if (this.tillCash(METHOD_LABELS[sale.paymentMethod], paid) > 0) await this.assertCashDayOpen(tx, this.todayIso());
+
       await tx.inventoryTransaction.createMany({
         data: sale.items.flatMap((item) =>
           item.allocations.map((part) => ({
@@ -309,6 +330,28 @@ export class SalesService {
   private async creditBalance(db: Prisma.TransactionClient, customerId: string) {
     const balances = await this.creditLedger.balances([customerId], db);
     return balances.get(customerId)?.balance ?? 0;
+  }
+
+  /** Cash that goes in or out of the till: cash sales, and the part of a credit sale paid at the counter. */
+  private tillCash(method: SalePaymentMethodLabel, paid: number) {
+    return method === 'Cash' || method === 'Credit' ? paid : 0;
+  }
+
+  /**
+   * Same rule as supplier payments (Module 13): a closed cash day cannot change.
+   * Uses the cash-closing lock, so a sale can never slip in while the day is being closed.
+   */
+  private async assertCashDayOpen(tx: Prisma.TransactionClient, date: string) {
+    await tx.$executeRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext(${PAYMENTS_LOCK}))`;
+    const closed = await tx.cashClosure.findUnique({
+      where: { closeDate: this.dateFromIso(date) },
+      select: { id: true },
+    });
+    if (closed) {
+      throw new BadRequestException(
+        `The cash day ${date} is already closed. Cash cannot be taken or refunded until the next day.`,
+      );
+    }
   }
 
   private async findOrFail(id: string) {

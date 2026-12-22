@@ -22,14 +22,14 @@ export type Customer = {
   notes?: string;
 };
 
-export const initialCustomers: Customer[] = [
-  { id: "1", name: "Muhammad Ali", phone: "0301 7654321", area: "Chakri", creditLimit: 100000, status: "Active" },
-  { id: "2", name: "Aslam Farm", phone: "0334 1298122", area: "Rawat", creditLimit: 80000, status: "Active" },
-  { id: "3", name: "Raza Traders", phone: "0315 7733281", area: "Gujar Khan", creditLimit: 150000, status: "Active" },
-];
+/**
+ * Browser-saved customers. Empty: real customers come from the database (GET /api/customers, Module 10).
+ * The demo customers were removed.
+ */
+const initialCustomers: Customer[] = [];
 
 export const customerStore = createLocalStore<Customer[]>(
-  "agribusiness-demo-customers-v2",
+  "agribusiness-demo-customers-v3",
   initialCustomers,
   Array.isArray
 );

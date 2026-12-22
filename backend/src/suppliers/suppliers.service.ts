@@ -3,7 +3,14 @@ import { ConflictException, Injectable, NotFoundException } from '@nestjs/common
 import type { RecordStatus } from '../generated/prisma/enums';
 import { Prisma, type Supplier } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { paidLaterTotal, purchaseBalanceDue, purchasePaymentStatus, purchaseTotal } from '../purchases/purchase-totals';
+import {
+  paidLaterTotal,
+  purchaseBalanceDue,
+  purchasePaymentStatus,
+  purchaseTotal,
+  returnCreditFilter,
+  returnCreditTotal,
+} from '../purchases/purchase-totals';
 import type {
   CreateSupplierDto,
   ListSuppliersQuery,
@@ -26,6 +33,8 @@ type SupplierSummary = {
   unpaidOnInvoices: number;
   /** Module 13: supplier payments made after the invoices (reversed ones not counted). */
   paymentsMade: number;
+  /** Module 14: approved supplier returns taken off what the shop owes. */
+  returnCredits: number;
   lastPurchase: string | null;
   productIds: string[];
 };
@@ -35,6 +44,7 @@ const EMPTY_SUMMARY: SupplierSummary = {
   totalPurchases: 0,
   unpaidOnInvoices: 0,
   paymentsMade: 0,
+  returnCredits: 0,
   lastPurchase: null,
   productIds: [],
 };
@@ -46,8 +56,8 @@ const EMPTY_SUMMARY: SupplierSummary = {
  *   always keep their supplier (historical records stay available).
  * - Supplier names are unique, ignoring upper / lower case.
  * - The summary (purchase count, total purchases, payable, last purchase, products
- *   supplied) is calculated, never typed in, from received purchases (Module 9) and
- *   supplier payments (Module 13). Supplier Returns (Module 14) add their records here later.
+ *   supplied) is calculated, never typed in, from received purchases (Module 9),
+ *   supplier payments (Module 13) and supplier returns settled as credit (Module 14).
  */
 @Injectable()
 export class SuppliersService {
@@ -92,6 +102,8 @@ export class SuppliersService {
         items: { select: { quantity: true, unitCost: true } },
         // Module 13: later supplier payments made for each invoice.
         supplierPayments: { select: { amount: true, reversedAt: true } },
+        // Module 14: supplier returns taken off each invoice.
+        returns: { where: returnCreditFilter, select: { items: { select: { value: true } } } },
       },
       orderBy: [{ invoiceDate: 'desc' }, { purchaseNumber: 'desc' }],
     });
@@ -108,8 +120,15 @@ export class SuppliersService {
         total: purchaseTotal(purchase),
         paidAmount: Number(purchase.paidAmount),
         paidLater: paidLaterTotal(purchase.supplierPayments),
-        balanceDue: purchaseBalanceDue(purchase, paidLaterTotal(purchase.supplierPayments)),
-        paymentStatus: purchasePaymentStatus(purchase, paidLaterTotal(purchase.supplierPayments)),
+        returnCredit: returnCreditTotal(purchase.returns),
+        balanceDue: purchaseBalanceDue(
+          purchase,
+          paidLaterTotal(purchase.supplierPayments) + returnCreditTotal(purchase.returns),
+        ),
+        paymentStatus: purchasePaymentStatus(
+          purchase,
+          paidLaterTotal(purchase.supplierPayments) + returnCreditTotal(purchase.returns),
+        ),
       })),
     };
   }
@@ -185,11 +204,11 @@ export class SuppliersService {
       openingPayable,
       status: toLabel(supplier.status),
 
-      // Summary from received purchases (Module 9) and supplier payments (Module 13). Returns (Module 14) are added later.
+      // Summary from received purchases (Module 9), supplier payments (Module 13) and supplier returns (Module 14).
       purchaseCount: summary.purchaseCount,
       totalPurchases: summary.totalPurchases,
       /** What the shop owes: opening payable + unpaid purchases − payments − return credits. */
-      payable: Math.round((openingPayable + summary.unpaidOnInvoices - summary.paymentsMade) * 100) / 100,
+      payable: Math.round((openingPayable + summary.unpaidOnInvoices - summary.paymentsMade - summary.returnCredits) * 100) / 100,
       lastPurchase: summary.lastPurchase,
       /** Product ids received from this supplier. */
       productIds: summary.productIds,
@@ -199,7 +218,7 @@ export class SuppliersService {
     };
   }
 
-  /** Received purchases per supplier (count, total, unpaid, last invoice date, products) and payments made (Module 13). */
+  /** Received purchases per supplier (count, total, unpaid, last invoice date, products), payments made (Module 13) and return credits (Module 14). */
   private async summaries(supplierIds: string[]) {
     const result = new Map<string, SupplierSummary>();
     if (supplierIds.length === 0) return result;
@@ -244,6 +263,16 @@ export class SuppliersService {
       const summary = result.get(row.supplierId) ?? { ...EMPTY_SUMMARY, productIds: [] };
       summary.paymentsMade = Math.round(Number(row._sum.amount ?? 0) * 100) / 100;
       result.set(row.supplierId, summary);
+    }
+
+    // Module 14: approved supplier returns settled as credit lower the payable too.
+    const returns = await this.prisma.return.findMany({
+      where: { ...returnCreditFilter, purchase: { supplierId: { in: supplierIds } } },
+      select: { purchase: { select: { supplierId: true } }, items: { select: { value: true } } },
+    });
+    for (const item of returns) {
+      const summary = item.purchase ? result.get(item.purchase.supplierId) : undefined;
+      if (summary) summary.returnCredits = Math.round((summary.returnCredits + returnCreditTotal([item])) * 100) / 100;
     }
 
     return result;

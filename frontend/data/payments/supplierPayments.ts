@@ -20,35 +20,11 @@ export type SupplierPayment = {
   reversed?: boolean;
 };
 
-export const initialSupplierPayments: SupplierPayment[] = [
-  {
-    id: "sp-001",
-    supplierId: "1",
-    date: "2026-10-07",
-    reference: "PAY-S-0091",
-    method: "Bank Transfer",
-    amount: 50000,
-    balanceAfter: 120000,
-  },
-  {
-    id: "sp-002",
-    supplierId: "3",
-    date: "2026-10-05",
-    reference: "PAY-S-0090",
-    method: "Cash",
-    amount: 25000,
-    balanceAfter: 86000,
-  },
-  {
-    id: "sp-003",
-    supplierId: "2",
-    date: "2026-09-30",
-    reference: "PAY-S-0088",
-    method: "Bank Transfer",
-    amount: 40000,
-    balanceAfter: 0,
-  },
-];
+/**
+ * Fixed payments shown after the browser-saved ones. Empty: real payments come from the database
+ * (GET /api/supplier-payments, Module 13). The demo payments were removed.
+ */
+export const initialSupplierPayments: SupplierPayment[] = [];
 
 export function formatPaymentCurrency(amount: number) {
   return `Rs. ${amount.toLocaleString("en-PK", {
@@ -72,7 +48,7 @@ export function formatPaymentDate(date: string) {
  * These reduce supplier payables. Replace with the NestJS payments API later.
  */
 export const supplierPaymentStore = createLocalStore<SupplierPayment[]>(
-  "agribusiness-demo-supplier-payments-v2",
+  "agribusiness-demo-supplier-payments-v3",
   [],
   Array.isArray
 );

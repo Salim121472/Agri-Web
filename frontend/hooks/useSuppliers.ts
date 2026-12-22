@@ -1,8 +1,7 @@
 import { useMemo } from "react";
 
 import { getSupplierSummary } from "@/data/suppliers/suppliers";
-import { returnStore } from "@/data/returns/returns";
-import { useLocalStore } from "@/hooks/useLocalStore";
+import { useReturnList } from "@/hooks/useReturnList";
 import { useSupplierList } from "@/hooks/useSupplierList";
 import { usePurchaseList } from "@/hooks/usePurchaseList";
 import { useSupplierPaymentList } from "@/hooks/useSupplierPaymentList";
@@ -11,16 +10,16 @@ import { useSupplierPaymentList } from "@/hooks/useSupplierPaymentList";
  * Suppliers with live totals, payables (after supplier-return credits) and products supplied.
  * Supplier records come from the API (Module 8), see useSupplierList. Purchases come from
  * the API too (Module 9), see usePurchaseList, and supplier payments (Module 13), see
- * useSupplierPaymentList. Returns are still the browser records until Module 14 is connected.
+ * useSupplierPaymentList, and supplier returns (Module 14), see useReturnList.
  *
- * Database suppliers use the payable the API calculated (opening + unpaid invoices − payments),
- * so it is right for every role, minus any browser supplier-return credit.
+ * Database suppliers use the payable the API calculated (opening + unpaid invoices − payments −
+ * return credits), so it is right for every role, minus any old browser supplier-return credit.
  */
 export function useSuppliers() {
   const { suppliers, apiPayables } = useSupplierList();
   const { purchases } = usePurchaseList();
   const { activePayments } = useSupplierPaymentList();
-  const returns = useLocalStore(returnStore);
+  const { returns, apiIds: returnApiIds } = useReturnList();
 
   return useMemo(
     () =>
@@ -29,10 +28,11 @@ export function useSuppliers() {
         const apiPayable = apiPayables.get(supplier.id);
         if (apiPayable === undefined) return { ...supplier, ...summary };
 
-        // Completed supplier returns settled as credit (browser, Module 14) still lower what the shop owes.
+        // The API payable already counts the returns saved in the database. Only old browser returns are left to take off.
         const returnCredit = returns
           .filter(
             (record) =>
+              !returnApiIds.has(record.id) &&
               record.type === "Supplier return" &&
               record.status === "Completed" &&
               record.resolution === "Credit" &&
@@ -42,6 +42,6 @@ export function useSuppliers() {
 
         return { ...supplier, ...summary, payable: Math.max(0, apiPayable - returnCredit) };
       }),
-    [suppliers, apiPayables, purchases, activePayments, returns]
+    [suppliers, apiPayables, purchases, activePayments, returns, returnApiIds]
   );
 }

@@ -46,7 +46,8 @@ export function usePurchaseList() {
       additionalCosts: purchase.additionalCosts,
       paidAmount: purchase.paidAmount,
       paymentMethod: purchase.paymentMethod,
-      paidLater: purchase.paidLater,
+      // Supplier payments and approved return credits (Module 14) both lower what is owed on the invoice.
+      paidLater: purchase.paidLater + (purchase.returnCredit ?? 0),
       notes: purchase.notes,
       receivedDate: purchase.receivedDate,
     }));

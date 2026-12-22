@@ -4,7 +4,7 @@ import type { AuthUser } from '../common/auth-user';
 import type { PaymentMethod } from '../generated/prisma/enums';
 import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { paidLaterTotal, purchaseBalanceDue } from '../purchases/purchase-totals';
+import { paidLaterTotal, purchaseBalanceDue, returnCreditFilter, returnCreditTotal } from '../purchases/purchase-totals';
 import type {
   CreateSupplierPaymentDto,
   ListSupplierPaymentsQuery,
@@ -16,6 +16,7 @@ import {
   dateFromIso,
   formatMoney,
   isoFromDate,
+  localIsoDate,
   roundMoney,
   todayIso,
 } from './payments.dates';
@@ -53,7 +54,7 @@ type Db = Prisma.TransactionClient | PrismaService;
  *   and a payment can be general (not for one invoice).
  * - A payment can never be more than the supplier payable, or more than what is left on
  *   the invoice it names. Only received purchases can be paid here.
- * - The payable is never stored: opening payable + unpaid received invoices − payments.
+ * - The payable is never stored: opening payable + unpaid received invoices − payments − return credits (Module 14).
  * - Every payment has a unique reference (typed, or the next PAY-S- number).
  * - Nothing is deleted or edited. A wrong payment is reversed with a reason.
  * - A cash payment cannot be added to, or reversed from, a cash day that is already closed.
@@ -165,13 +166,17 @@ export class SupplierPaymentsService {
             include: {
               items: { select: { quantity: true, unitCost: true } },
               supplierPayments: { select: { amount: true, reversedAt: true } },
+              returns: { where: returnCreditFilter, select: { items: { select: { value: true } } } },
             },
           });
           if (!purchase) throw new BadRequestException(`${dto.invoiceReference} is not a purchase of this supplier.`);
           if (purchase.status !== 'RECEIVED') {
             throw new BadRequestException('Only received purchases can be paid here. Draft invoices are paid on the purchase form.');
           }
-          const remaining = purchaseBalanceDue(purchase, paidLaterTotal(purchase.supplierPayments));
+          const remaining = purchaseBalanceDue(
+            purchase,
+            paidLaterTotal(purchase.supplierPayments) + returnCreditTotal(purchase.returns),
+          );
           if (remaining <= 0) throw new BadRequestException(`${purchase.purchaseNumber} is already fully paid.`);
           if (dto.amount > remaining) {
             throw new BadRequestException(
@@ -228,12 +233,15 @@ export class SupplierPaymentsService {
 
   // ─── Helpers ─────────────────────────────────────────────────────────────
 
-  /** What the shop owes each supplier now: opening payable + unpaid received invoices − payments. */
-  private async currentPayables(db: Db, supplierIds: string[]) {
+  /**
+   * What the shop owes each supplier now: opening payable + unpaid received invoices − payments −
+   * return credits. Also used by supplier returns (Module 14): a credit cannot be more than this.
+   */
+  async currentPayables(db: Db, supplierIds: string[]) {
     const result = new Map<string, number>();
     if (supplierIds.length === 0) return result;
 
-    const [suppliers, purchases, payments] = await Promise.all([
+    const [suppliers, purchases, payments, returns] = await Promise.all([
       db.supplier.findMany({ where: { id: { in: supplierIds } }, select: { id: true, openingPayable: true } }),
       db.purchase.findMany({
         where: { supplierId: { in: supplierIds }, status: 'RECEIVED' },
@@ -250,6 +258,10 @@ export class SupplierPaymentsService {
         where: { supplierId: { in: supplierIds }, reversedAt: null },
         _sum: { amount: true },
       }),
+      db.return.findMany({
+        where: { ...returnCreditFilter, purchase: { supplierId: { in: supplierIds } } },
+        select: { purchase: { select: { supplierId: true } }, items: { select: { value: true } } },
+      }),
     ]);
 
     for (const supplier of suppliers) result.set(supplier.id, Number(supplier.openingPayable));
@@ -259,19 +271,25 @@ export class SupplierPaymentsService {
     for (const row of payments) {
       result.set(row.supplierId, roundMoney((result.get(row.supplierId) ?? 0) - Number(row._sum.amount ?? 0)));
     }
+    for (const item of returns) {
+      if (!item.purchase) continue;
+      const { supplierId } = item.purchase;
+      result.set(supplierId, roundMoney((result.get(supplierId) ?? 0) - returnCreditTotal([item])));
+    }
     return result;
   }
 
   /**
    * The supplier payable right after each payment (the "Balance" column).
    * Timeline per supplier: opening payable, + each received invoice's unpaid part on the day it
-   * was received, − each payment (reversed payments do not change the balance).
+   * was received, − each payment (reversed payments do not change the balance),
+   * − each approved return credit (Module 14).
    */
   private async balancesAfter(supplierIds: string[]) {
     const result = new Map<string, number>();
     if (supplierIds.length === 0) return result;
 
-    const [suppliers, purchases, payments] = await Promise.all([
+    const [suppliers, purchases, payments, returns] = await Promise.all([
       this.prisma.supplier.findMany({ where: { id: { in: supplierIds } }, select: { id: true, openingPayable: true } }),
       this.prisma.purchase.findMany({
         where: { supplierId: { in: supplierIds }, status: 'RECEIVED' },
@@ -291,6 +309,15 @@ export class SupplierPaymentsService {
         where: { supplierId: { in: supplierIds } },
         select: { id: true, supplierId: true, amount: true, paymentDate: true, createdAt: true, reversedAt: true },
       }),
+      this.prisma.return.findMany({
+        where: { ...returnCreditFilter, purchase: { supplierId: { in: supplierIds } } },
+        select: {
+          completedAt: true,
+          createdAt: true,
+          purchase: { select: { supplierId: true } },
+          items: { select: { value: true } },
+        },
+      }),
     ]);
 
     type Step = { supplierId: string; date: string; at: string; change: number; paymentId?: string };
@@ -307,6 +334,12 @@ export class SupplierPaymentsService {
         at: payment.createdAt.toISOString(),
         change: payment.reversedAt ? 0 : -Number(payment.amount),
         paymentId: payment.id,
+      })),
+      ...returns.map((item) => ({
+        supplierId: item.purchase?.supplierId ?? '',
+        date: localIsoDate(item.completedAt ?? item.createdAt),
+        at: (item.completedAt ?? item.createdAt).toISOString(),
+        change: -returnCreditTotal([item]),
       })),
     ].sort((a, b) => a.date.localeCompare(b.date) || a.at.localeCompare(b.at));
 

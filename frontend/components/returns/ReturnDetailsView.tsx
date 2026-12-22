@@ -6,25 +6,38 @@ import { ArrowLeft, CheckCircle2, XCircle } from "lucide-react";
 
 import StatusBadge from "@/components/ui/StatusBadge";
 import {
-  returnStore,
   returnStatusTones,
   resolutionLabels,
   conditionLabels,
   formatReturnCurrency,
 } from "@/data/returns/returns";
 import { approveReturn, rejectReturn } from "@/data/returns/returnActions";
+import { logAudit } from "@/data/audit-logs/auditLogs";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
 import { formatDate } from "@/lib/format";
-import { useLocalStore } from "@/hooks/useLocalStore";
+import { useReturnList } from "@/hooks/useReturnList";
 import { useAuthSession } from "@/hooks/useAuthSession";
+import { useApproveReturnMutation, useRejectReturnMutation } from "@/redux/services/returnsApi";
 
 export default function ReturnDetailsView({ returnId }: { returnId: string }) {
-  const returns = useLocalStore(returnStore);
+  // Returns from the API (Module 14), then the browser-saved demo returns.
+  const { returns, apiIds, isFetching } = useReturnList();
+  const [approveOnApi, { isLoading: isApproving }] = useApproveReturnMutation();
+  const [rejectOnApi, { isLoading: isRejecting }] = useRejectReturnMutation();
+  const isSaving = isApproving || isRejecting;
   const { session, can } = useAuthSession();
   const [rejectReason, setRejectReason] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
-  const record = returns.find((item) => item.id === returnId);
+  // The return itself, also when a later product row ("<id>#2") was opened.
+  const baseId = returnId.split("#")[0];
+  const record = returns.find((item) => item.id === baseId);
+  // Every product of this return. Returns made on the New Return page have one.
+  const lines = returns.filter((item) => item.id.split("#")[0] === baseId);
+
+  // Wait for the returns from the API before saying "not found".
+  if (!record && isFetching) return null;
 
   if (!record) {
     return (
@@ -50,48 +63,86 @@ export default function ReturnDetailsView({ returnId }: { returnId: string }) {
       : `/dashboard/suppliers?view=details&id=${encodeURIComponent(record.partyId)}`
     : null;
 
-  const stockEffect = isCustomerReturn
-    ? record.condition === "Damaged"
-      ? `${record.quantity} unit(s) booked in to batch ${record.batchNumber} and written off as damaged`
-      : `+${record.quantity} unit(s) back into batch ${record.batchNumber}`
-    : `−${record.quantity} unit(s) out of batch ${record.batchNumber}`;
+  const totalValue = lines.reduce((total, line) => total + line.value, 0);
+
+  const stockEffect = lines
+    .map((line) =>
+      isCustomerReturn
+        ? line.condition === "Damaged"
+          ? `${line.quantity} unit(s) booked in to batch ${line.batchNumber} and written off as damaged`
+          : `+${line.quantity} unit(s) back into batch ${line.batchNumber}`
+        : `−${line.quantity} unit(s) out of batch ${line.batchNumber}`
+    )
+    .join(", ");
 
   const moneyEffect =
     record.resolution === "Refund"
-      ? `${formatReturnCurrency(record.value)} ${isCustomerReturn ? "paid out to" : "received from"} ${record.partyName} by ${record.refundMethod} (shown in Payments & Cash)`
+      ? `${formatReturnCurrency(totalValue)} ${isCustomerReturn ? "paid out to" : "received from"} ${record.partyName} by ${record.refundMethod} (shown in Payments & Cash)`
       : record.resolution === "Credit"
         ? isCustomerReturn
-          ? `${formatReturnCurrency(record.value)} taken off the customer's credit balance (Credit Ledger)`
-          : `${formatReturnCurrency(record.value)} taken off the amount owed to the supplier`
+          ? `${formatReturnCurrency(totalValue)} taken off the customer's credit balance (Credit Ledger)`
+          : `${formatReturnCurrency(totalValue)} taken off the amount owed to the supplier`
         : "No money change";
 
   const details = [
     { label: "Original document", value: <Link href={sourceHref} className="font-semibold text-[#1E5A3B] hover:underline">{record.reference}</Link> },
     { label: isCustomerReturn ? "Customer" : "Supplier", value: partyHref ? <Link href={partyHref} className="font-semibold text-[#1E5A3B] hover:underline">{record.partyName}</Link> : record.partyName },
-    { label: "Product", value: <Link href={`/dashboard/products?view=details&id=${encodeURIComponent(record.productId)}`} className="font-semibold text-[#1E5A3B] hover:underline">{record.productName}</Link> },
-    { label: "Batch", value: record.batchNumber },
-    { label: "Quantity", value: record.quantity },
-    { label: "Price per unit", value: formatReturnCurrency(record.unitValue) },
-    { label: "Return value", value: <strong>{formatReturnCurrency(record.value)}</strong> },
+    // With several products each one gets a number: "Product 1", "Batch 1"…
+    ...lines.flatMap((line, index) => {
+      const suffix = lines.length > 1 ? ` ${index + 1}` : "";
+      return [
+        { label: `Product${suffix}`, value: <Link href={`/dashboard/products?view=details&id=${encodeURIComponent(line.productId)}`} className="font-semibold text-[#1E5A3B] hover:underline">{line.productName}</Link> },
+        { label: `Batch${suffix}`, value: line.batchNumber },
+        { label: `Quantity${suffix}`, value: line.quantity },
+        { label: `Price per unit${suffix}`, value: formatReturnCurrency(line.unitValue) },
+      ];
+    }),
+    { label: "Return value", value: <strong>{formatReturnCurrency(totalValue)}</strong> },
     { label: "Settlement", value: resolutionLabels[record.type][record.resolution] },
-    ...(record.condition ? [{ label: "Condition", value: conditionLabels[record.condition] }] : []),
+    ...lines.flatMap((line, index) =>
+      line.condition ? [{ label: lines.length > 1 ? `Condition ${index + 1}` : "Condition", value: conditionLabels[line.condition] }] : []
+    ),
     { label: "Reason", value: record.reason },
     { label: "Requested", value: `${formatDate(record.createdAt)} by ${record.createdBy}` },
     ...(record.completedAt ? [{ label: "Approved", value: `${formatDate(record.completedAt)} by ${record.completedBy}` }] : []),
     ...(record.rejectedAt ? [{ label: "Rejected", value: `${formatDate(record.rejectedAt)} by ${record.rejectedBy} — ${record.rejectReason}` }] : []),
   ];
 
-  function handleApprove() {
+  /** Database return: POST /api/returns/:id/approve. Demo return: approved in the browser as before. */
+  async function handleApprove() {
     setError("");
-    const result = approveReturn(returnId, user);
-    if (result) return setError(result);
+
+    if (apiIds.has(baseId)) {
+      try {
+        const saved = await approveOnApi(baseId).unwrap();
+        logAudit(user, "Return approved", `${saved.returnNumber} (${saved.type}) for ${saved.reference}: ${formatReturnCurrency(saved.value)} — ${saved.resolution}`);
+      } catch (approveError) {
+        return setError(getApiErrorMessage(approveError));
+      }
+    } else {
+      const result = approveReturn(baseId, user);
+      if (result) return setError(result);
+    }
     setMessage("Return approved. Stock and money entries were created.");
   }
 
-  function handleReject() {
+  /** Database return: POST /api/returns/:id/reject. Demo return: rejected in the browser as before. */
+  async function handleReject() {
     setError("");
-    const result = rejectReturn(returnId, rejectReason, user);
-    if (result) return setError(result);
+
+    if (apiIds.has(baseId)) {
+      const reason = rejectReason.trim();
+      if (reason.length < 5) return setError("Please enter a clear rejection reason (at least 5 characters).");
+      try {
+        const saved = await rejectOnApi({ id: baseId, reason }).unwrap();
+        logAudit(user, "Return rejected", `${saved.returnNumber} for ${saved.reference}: ${reason}`);
+      } catch (rejectError) {
+        return setError(getApiErrorMessage(rejectError));
+      }
+    } else {
+      const result = rejectReturn(baseId, rejectReason, user);
+      if (result) return setError(result);
+    }
     setMessage("Return rejected. Nothing in stock or money was changed.");
   }
 
@@ -146,7 +197,7 @@ export default function ReturnDetailsView({ returnId }: { returnId: string }) {
             <p className="mt-1 text-xs text-[#8B5E13]">Approving creates the stock and money entries above. They cannot be edited later — a mistake needs a new adjustment.</p>
 
             <div className="mt-4 flex flex-wrap items-end gap-3">
-              <button type="button" onClick={handleApprove} className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#1E5A3B] px-5 text-xs font-semibold text-white">
+              <button type="button" onClick={handleApprove} disabled={isSaving} className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#1E5A3B] px-5 text-xs font-semibold text-white">
                 <CheckCircle2 size={16} /> Approve return
               </button>
 
@@ -155,7 +206,7 @@ export default function ReturnDetailsView({ returnId }: { returnId: string }) {
                 <input value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} placeholder="Why is this return rejected?" className="h-10 w-full rounded-lg border border-[#E7D3AC] bg-white px-3 text-sm outline-none focus:border-[#1E5A3B]" />
               </label>
 
-              <button type="button" onClick={handleReject} className="inline-flex h-10 items-center gap-2 rounded-lg border border-[#E7C2BD] bg-white px-5 text-xs font-semibold text-[#A34E45]">
+              <button type="button" onClick={handleReject} disabled={isSaving} className="inline-flex h-10 items-center gap-2 rounded-lg border border-[#E7C2BD] bg-white px-5 text-xs font-semibold text-[#A34E45]">
                 <XCircle size={15} /> Reject
               </button>
             </div>

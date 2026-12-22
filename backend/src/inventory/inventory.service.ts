@@ -4,6 +4,7 @@ import type { AuthUser } from '../common/auth-user';
 import type { InventoryTransactionType } from '../generated/prisma/enums';
 import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { SALES_LOCK } from '../sales/sales.service';
 import {
   ADJUSTMENT_DB_TYPES,
   ADJUSTMENT_TYPES,
@@ -141,9 +142,11 @@ export class InventoryService {
     if (!batch) throw new BadRequestException('Select a valid batch.');
 
     const { movement, previousBalance } = await this.prisma.$transaction(async (tx) => {
-      // 1. Only one change on this batch at a time (other modules that move stock use the same lock).
+      // 1. Wait for any sale being saved (Module 11), so a sale and an adjustment never take the same units.
+      await tx.$executeRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext(${SALES_LOCK}))`;
+      // 2. Only one change on this batch at a time.
       await tx.$executeRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext(${`inventory-batch:${batch.id}`}))`;
-      // 2. One adjustment number at a time, so two saves never get the same ADJ- number.
+      // 3. One adjustment number at a time, so two saves never get the same ADJ- number.
       await tx.$executeRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext('inventory-adjustment-reference'))`;
 
       const sum = await tx.inventoryTransaction.aggregate({ where: { batchId: batch.id }, _sum: { quantity: true } });

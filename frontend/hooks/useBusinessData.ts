@@ -17,8 +17,8 @@ import { useCustomerList } from "@/hooks/useCustomerList";
 import { useSaleList } from "@/hooks/useSaleList";
 import { useCreditEntries } from "@/hooks/useCreditEntries";
 import { useSupplierPaymentList } from "@/hooks/useSupplierPaymentList";
+import { useReturnList } from "@/hooks/useReturnList";
 import { orderStore } from "@/data/orders/orders";
-import { returnStore } from "@/data/returns/returns";
 import { getLongestExpiryWindow } from "@/data/settings/businessSettings";
 import { useBusinessSettings } from "@/hooks/useBusinessSettings";
 import {
@@ -66,7 +66,8 @@ export function useCashTransactions() {
   const { activePayments: supplierPayments } = useSupplierPaymentList();
   const { purchases } = usePurchaseList();
   const expenses = useLocalStore(expenseStore);
-  const returns = useLocalStore(returnStore);
+  // Returns from the API (Module 14), then the browser-saved demo returns.
+  const { returns } = useReturnList();
 
   return useMemo(
     () =>
