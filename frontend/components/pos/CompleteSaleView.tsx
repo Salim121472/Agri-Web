@@ -4,15 +4,14 @@ import Link from "next/link";
 import { CheckCircle2, Printer } from "lucide-react";
 
 import SaleReceipt from "@/components/sales/SaleReceipt";
-import { useSaleList } from "@/hooks/useSaleList";
+import { useSale } from "@/hooks/useSaleList";
 
 /** Shown right after a sale is completed: receipt with print and "new sale". */
 export default function CompleteSaleView({ saleId }: { saleId: string }) {
-  // Sales from the API (Module 11), then the browser-saved demo sales.
-  const { sales, isLoading } = useSaleList();
-  const sale = sales.find((item) => item.id === saleId);
+  // GET /api/sales/:id (Module 11).
+  const { sale, isLoading } = useSale(saleId);
 
-  // Wait for the sales from the API before saying "not found".
+  // Wait for the sale from the API before saying "not found".
   if (!sale && isLoading) return null;
 
   if (!sale) {

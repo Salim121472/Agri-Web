@@ -14,5 +14,8 @@ export type NotificationInbox = {
   items: NotificationRecord[];
 };
 
+/** GET /api/notifications/unread-count — for the bell in the header. */
+export type NotificationUnreadCount = { unreadCount: number };
+
 /** PATCH /api/notifications/preferences — only the settings that change. */
 export type UpdatePreferencesRequest = Partial<NotificationPreferences>;

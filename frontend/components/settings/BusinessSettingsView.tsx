@@ -277,6 +277,19 @@ export default function BusinessSettingsView() {
     }
 
     if (
+      settings.heroImageUrl.trim() &&
+      !settings.heroImageUrl.trim().startsWith("/") &&
+      !/^https?:\/\/\S+$/i.test(
+        settings.heroImageUrl.trim()
+      )
+    ) {
+      setError(
+        "Homepage picture must be an internal path or a full HTTPS URL."
+      );
+      return;
+    }
+
+    if (
       settings.facebookUrl.trim() &&
       !/^https?:\/\/\S+\.\S+/i.test(settings.facebookUrl.trim())
     ) {
@@ -297,6 +310,7 @@ export default function BusinessSettingsView() {
       website: settings.website.trim(),
       businessHours: settings.businessHours.trim(),
       logoUrl: settings.logoUrl.trim(),
+      heroImageUrl: settings.heroImageUrl.trim(),
       expiryAlertDays: alertDays,
       facebookUrl: settings.facebookUrl.trim(),
     };
@@ -602,6 +616,20 @@ export default function BusinessSettingsView() {
                 className={inputClass}
               />
             </label>
+
+            <label className="block">
+              <span className={labelClass}>Homepage picture URL / path</span>
+              <input
+                maxLength={500}
+                value={settings.heroImageUrl}
+                onChange={(event) => updateSetting("heroImageUrl", event.target.value)}
+                placeholder="/images/banner.jpg"
+                className={inputClass}
+              />
+              <span className="mt-2 block text-xs text-[#718075]">
+                Large picture at the top of the homepage. Empty = the leaf picture.
+              </span>
+            </label>
           </div>
         </SettingsSection>
 
@@ -739,7 +767,9 @@ export default function BusinessSettingsView() {
 
               <span className="mt-2 block text-xs text-[#718075]">
                 Separate each alert threshold with a comma. The
-                longest window is used for expiry notifications.
+                longest window decides which batches show as Expiring
+                in Inventory. Each person sets the window for their own alerts in
+                Notification preferences.
                 The default low-stock level is suggested for new products.
               </span>
             </label>
@@ -776,9 +806,9 @@ export default function BusinessSettingsView() {
           </div>
 
           <p className="mt-4 text-xs leading-6 text-[#718075]">
-            Saved for invoices and reports. Sales are not taxed
-            automatically yet: tax rules per product type must
-            be agreed before the POS applies them.
+            This rate is only saved for now. Sales, receipts and
+            reports do not use it yet: the tax rule must be agreed
+            before the POS applies it.
           </p>
         </SettingsSection>
 

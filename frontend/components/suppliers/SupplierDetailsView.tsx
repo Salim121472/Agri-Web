@@ -17,6 +17,7 @@ import { usePurchaseList } from "@/hooks/usePurchaseList";
 import { useSupplierPaymentList } from "@/hooks/useSupplierPaymentList";
 import { useProducts } from "@/hooks/useProducts";
 import { useAuthSession } from "@/hooks/useAuthSession";
+import { useGetSupplierQuery } from "@/redux/services/suppliersApi";
 
 const statusTones = { Draft: "warning", Received: "success", Cancelled: "neutral" } as const;
 
@@ -27,7 +28,13 @@ export default function SupplierDetailsView({ supplierId }: { supplierId: string
   const { activePayments: payments } = useSupplierPaymentList();
   const products = useProducts();
   const { can } = useAuthSession();
-  const { isLoading } = useSupplierList();
+  const { isLoading, apiIds } = useSupplierList();
+  // Payables and purchase totals are financial data: hidden from Inventory Staff.
+  const canSeeMoney = can("payments.view");
+  // GET /api/suppliers/:id also sends the approved return credit of each invoice (Module 14).
+  const { currentData: details } = useGetSupplierQuery(supplierId, {
+    skip: !canSeeMoney || !apiIds.has(supplierId),
+  });
 
   // Wait for the supplier list from the API before saying "not found".
   if (!supplier && isLoading) return null;
@@ -49,6 +56,10 @@ export default function SupplierDetailsView({ supplierId }: { supplierId: string
     .filter((purchase) => purchase.status === "Received")
     .reduce((total, purchase) => total + getPurchaseTotal(purchase) - purchase.paidAmount, 0);
   const paidLater = supplierPayments.reduce((total, payment) => total + payment.amount, 0);
+  const returnCredit = (details?.purchases ?? []).reduce(
+    (total, purchase) => total + purchase.returnCredit,
+    0
+  );
 
   return (
     <div className="space-y-7">
@@ -60,7 +71,11 @@ export default function SupplierDetailsView({ supplierId }: { supplierId: string
         eyebrow="Supplier Profile"
         icon={Truck}
         title={supplier.name}
-        description="Contact details, payable breakdown, products supplied and purchase history."
+        description={
+          canSeeMoney
+            ? "Contact details, payable breakdown, products supplied and purchase history."
+            : "Contact details and products supplied."
+        }
         actions={
           <div className="flex flex-wrap gap-2">
             <Link href="/dashboard/suppliers" className="inline-flex h-11 items-center gap-2 rounded-lg border border-[#DCE2D9] bg-white px-4 text-sm font-semibold text-[#1E5A3B]">
@@ -96,6 +111,7 @@ export default function SupplierDetailsView({ supplierId }: { supplierId: string
           </div>
           <dl className="mt-4 grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
             {[
+              ...(supplier.company ? [["Company", supplier.company]] : []),
               ["Phone", supplier.phone],
               ["WhatsApp", supplier.whatsapp],
               ["Email", supplier.email],
@@ -109,35 +125,38 @@ export default function SupplierDetailsView({ supplierId }: { supplierId: string
           </dl>
         </section>
 
-        <section className="rounded-xl border border-[#DCE4DC] bg-white p-5">
-          <h2 className="font-semibold">Payable</h2>
-          <dl className="mt-4 space-y-2 text-sm">
-            {[
-              ["Opening payable", supplier.openingPayable],
-              ["Unpaid on received invoices", unpaidInvoices],
-              ["Paid later (Payments)", -paidLater],
-            ].map(([label, value]) => (
-              <div key={label} className="flex justify-between gap-3">
-                <dt className="text-[#58695D]">{label}</dt>
-                <dd className="font-semibold">
-                  {Number(value) < 0 ? "− " : ""}
-                  {formatSupplierCurrency(Math.abs(Number(value)))}
+        {canSeeMoney && (
+          <section className="rounded-xl border border-[#DCE4DC] bg-white p-5">
+            <h2 className="font-semibold">Payable</h2>
+            <dl className="mt-4 space-y-2 text-sm">
+              {[
+                ["Opening payable", supplier.openingPayable],
+                ["Unpaid on received invoices", unpaidInvoices],
+                ["Paid later (Payments)", -paidLater],
+                ...(returnCredit > 0 ? [["Supplier return credit", -returnCredit]] : []),
+              ].map(([label, value]) => (
+                <div key={label} className="flex justify-between gap-3">
+                  <dt className="text-[#58695D]">{label}</dt>
+                  <dd className="font-semibold">
+                    {Number(value) < 0 ? "− " : ""}
+                    {formatSupplierCurrency(Math.abs(Number(value)))}
+                  </dd>
+                </div>
+              ))}
+              <div className="flex justify-between gap-3 border-t border-[#E7EAE5] pt-2 text-base">
+                <dt className="font-semibold">Current payable</dt>
+                <dd className={`font-bold ${supplier.payable > 0 ? "text-[#A56811]" : "text-[#287B4B]"}`}>
+                  {formatSupplierCurrency(supplier.payable)}
                 </dd>
               </div>
-            ))}
-            <div className="flex justify-between gap-3 border-t border-[#E7EAE5] pt-2 text-base">
-              <dt className="font-semibold">Current payable</dt>
-              <dd className={`font-bold ${supplier.payable > 0 ? "text-[#A56811]" : "text-[#287B4B]"}`}>
-                {formatSupplierCurrency(supplier.payable)}
-              </dd>
-            </div>
-          </dl>
-          {can("payments.view") && supplier.payable > 0 && (
-            <Link href="/dashboard/payments?view=suppliers" className="mt-4 inline-block text-xs font-semibold text-[#1E5A3B] hover:underline">
-              Record a supplier payment →
-            </Link>
-          )}
-        </section>
+            </dl>
+            {supplier.payable > 0 && (
+              <Link href="/dashboard/payments?view=suppliers" className="mt-4 inline-block text-xs font-semibold text-[#1E5A3B] hover:underline">
+                Record a supplier payment →
+              </Link>
+            )}
+          </section>
+        )}
       </div>
 
       <section className="rounded-xl border border-[#DCE4DC] bg-white p-5">
@@ -160,46 +179,48 @@ export default function SupplierDetailsView({ supplierId }: { supplierId: string
         </div>
       </section>
 
-      <section className="overflow-hidden rounded-xl border border-[#DCE4DC] bg-white">
-        <div className="border-b border-[#EDF0EC] p-5">
-          <h2 className="font-semibold">Purchase history</h2>
-          <p className="mt-1 text-xs text-[#718075]">
-            {supplier.purchaseCount} received · total {formatSupplierCurrency(supplier.totalPurchases)}
-          </p>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[640px] text-left text-sm">
-            <thead className="bg-[#F5F7F5]">
-              <tr>
-                {["Purchase", "Invoice", "Date", "Total", "Payment", "Status"].map((heading) => (
-                  <th key={heading} className="px-4 py-3 text-xs font-semibold text-[#68776C]">{heading}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {supplierPurchases.map((purchase) => (
-                <tr key={purchase.id} className="border-t border-[#EEF1ED]">
-                  <td className="px-4 py-4">
-                    <Link href={`/dashboard/purchases?view=details&id=${encodeURIComponent(purchase.id)}`} className="font-semibold text-[#1E5A3B] hover:underline">
-                      {purchase.purchaseNumber}
-                    </Link>
-                  </td>
-                  <td className="px-4 py-4">{purchase.supplierInvoice}</td>
-                  <td className="px-4 py-4">{formatDate(purchase.invoiceDate)}</td>
-                  <td className="px-4 py-4 font-semibold">{formatSupplierCurrency(getPurchaseTotal(purchase))}</td>
-                  <td className="px-4 py-4">{getPaymentStatus(purchase)}</td>
-                  <td className="px-4 py-4"><StatusBadge tone={statusTones[purchase.status]}>{purchase.status}</StatusBadge></td>
-                </tr>
-              ))}
-              {supplierPurchases.length === 0 && (
+      {canSeeMoney && (
+        <section className="overflow-hidden rounded-xl border border-[#DCE4DC] bg-white">
+          <div className="border-b border-[#EDF0EC] p-5">
+            <h2 className="font-semibold">Purchase history</h2>
+            <p className="mt-1 text-xs text-[#718075]">
+              {supplier.purchaseCount} received · total {formatSupplierCurrency(supplier.totalPurchases)}
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[640px] text-left text-sm">
+              <thead className="bg-[#F5F7F5]">
                 <tr>
-                  <td colSpan={6} className="py-10 text-center text-sm text-[#718075]">No purchases yet.</td>
+                  {["Purchase", "Invoice", "Date", "Total", "Payment", "Status"].map((heading) => (
+                    <th key={heading} className="px-4 py-3 text-xs font-semibold text-[#68776C]">{heading}</th>
+                  ))}
                 </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
+              </thead>
+              <tbody>
+                {supplierPurchases.map((purchase) => (
+                  <tr key={purchase.id} className="border-t border-[#EEF1ED]">
+                    <td className="px-4 py-4">
+                      <Link href={`/dashboard/purchases?view=details&id=${encodeURIComponent(purchase.id)}`} className="font-semibold text-[#1E5A3B] hover:underline">
+                        {purchase.purchaseNumber}
+                      </Link>
+                    </td>
+                    <td className="px-4 py-4">{purchase.supplierInvoice}</td>
+                    <td className="px-4 py-4">{formatDate(purchase.invoiceDate)}</td>
+                    <td className="px-4 py-4 font-semibold">{formatSupplierCurrency(getPurchaseTotal(purchase))}</td>
+                    <td className="px-4 py-4">{getPaymentStatus(purchase)}</td>
+                    <td className="px-4 py-4"><StatusBadge tone={statusTones[purchase.status]}>{purchase.status}</StatusBadge></td>
+                  </tr>
+                ))}
+                {supplierPurchases.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="py-10 text-center text-sm text-[#718075]">No purchases yet.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

@@ -7,13 +7,11 @@ import {
   IsNumber,
   IsOptional,
   IsString,
-  IsUrl,
   Matches,
   Max,
   MaxLength,
   Min,
   MinLength,
-  ValidateIf,
 } from 'class-validator';
 
 /*
@@ -46,6 +44,7 @@ export const EXPENSE_METHODS = ['Cash', 'Bank', 'Card'] as const;
 export type ExpenseMethodLabel = (typeof EXPENSE_METHODS)[number];
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+const RECEIPT_PATH = /^$|^\/files\/expenses\/[0-9a-f-]{36}\.(jpg|png|webp|pdf)$/;
 const MONTH_ONLY = /^\d{4}-(0[1-9]|1[0-2])$/;
 const MAX_AMOUNT = 99_999_999.99;
 const CATEGORY_MESSAGE = `Category must be one of: ${EXPENSE_CATEGORIES.join(', ')}.`;
@@ -90,13 +89,11 @@ export class CreateExpenseDto {
   @MaxLength(255)
   receiptName?: string;
 
-  /** Link to the receipt image or PDF (file storage is added later). Empty = none. */
+  /** Path of the receipt image or PDF, from POST /api/files/expenses. Empty = none. */
   @IsOptional()
   @Transform(trim)
   @IsString()
-  @ValidateIf((_object, value) => value !== '')
-  @IsUrl({ require_tld: false, require_protocol: true }, { message: 'Enter a valid receipt file link.' })
-  @MaxLength(1000)
+  @Matches(RECEIPT_PATH, { message: 'Upload the receipt file first.' })
   receiptUrl?: string;
 }
 

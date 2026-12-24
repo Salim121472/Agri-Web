@@ -1,8 +1,6 @@
-import { createLocalStore } from "@/lib/localStore";
-
 /*
  * Business settings (Module 24).
- * One saved settings record that other screens read: the public website
+ * One saved settings record in the database (GET /api/settings) that other screens read: the public website
  * (contact, WhatsApp, stock display), receipts, invoice numbering,
  * product defaults, expiry alerts and online order delivery fees.
  * Only the Owner can open the settings page (settings.manage).
@@ -42,21 +40,22 @@ export type BusinessSettings = {
   heroImageUrl: string;
 };
 
+/** Shown until the saved settings arrive. No contact details, so nobody sees a wrong phone number or address. */
 export const defaultBusinessSettings: BusinessSettings = {
   shopName: "Agribusiness",
   tagline: "Trusted agriculture medicines, fertilizers and crop solutions.",
   currency: "PKR",
   invoicePrefix: "INV",
-  nextInvoiceNumber: 1049,
-  address: "Main Bazaar, Gujar Khan, Punjab, Pakistan",
-  phone: "0300 1234567",
-  whatsapp: "0300 1234567",
-  email: "info@agribusiness.pk",
+  nextInvoiceNumber: 1,
+  address: "",
+  phone: "",
+  whatsapp: "",
+  email: "",
   receiptFooter: "Thank you for shopping with us.",
   website: "",
   facebookUrl: "",
   publicStockDisplay: "status",
-  businessHours: "Mon – Sat, 8:00 AM – 8:00 PM",
+  businessHours: "",
   defaultLowStock: 10,
   expiryAlertDays: [30, 60],
   defaultTaxRate: 0,
@@ -65,36 +64,7 @@ export const defaultBusinessSettings: BusinessSettings = {
   heroImageUrl: "",
 };
 
-/** Fills in any missing fields so older saved settings still work. */
-export function normalizeSettings(value: Partial<BusinessSettings> | null): BusinessSettings {
-  const saved = value ?? {};
-
-  return {
-    ...defaultBusinessSettings,
-    ...saved,
-    expiryAlertDays:
-      Array.isArray(saved.expiryAlertDays) && saved.expiryAlertDays.length > 0
-        ? saved.expiryAlertDays
-        : defaultBusinessSettings.expiryAlertDays,
-    currency: "PKR",
-  };
-}
-
-export const settingsStore = createLocalStore<Partial<BusinessSettings> | null>(
-  "agribusiness-demo-business-settings-v2",
-  null,
-  (value) => typeof value === "object" && value !== null && !Array.isArray(value)
-);
-
-export function getBusinessSettings(): BusinessSettings {
-  return normalizeSettings(settingsStore.load());
-}
-
-export function saveBusinessSettings(settings: BusinessSettings): void {
-  settingsStore.save(settings);
-}
-
-/** Largest expiry alert window, used as the default for expiry notifications. */
+/** Largest expiry alert window: batches closer to expiry than this are "Expiring". */
 export function getLongestExpiryWindow(settings: BusinessSettings) {
   return Math.max(...settings.expiryAlertDays);
 }

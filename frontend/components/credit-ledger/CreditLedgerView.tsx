@@ -7,12 +7,10 @@ import { BookOpen, Printer } from "lucide-react";
 import PageHeader from "@/components/ui/PageHeader";
 import {
   getCustomerStatement,
-  recordCustomerPayment,
   formatLedgerCurrency,
   formatLedgerAmount,
   type MoneyMethod,
 } from "@/data/credit-ledger/creditLedger";
-import { logAudit } from "@/data/audit-logs/auditLogs";
 import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
 import { useBusinessSettings } from "@/hooks/useBusinessSettings";
 import { formatDate } from "@/lib/format";
@@ -20,7 +18,6 @@ import { useCustomers } from "@/hooks/useBusinessData";
 import { useSaleList } from "@/hooks/useSaleList";
 import { useCreditEntries } from "@/hooks/useCreditEntries";
 import { useAuthSession } from "@/hooks/useAuthSession";
-import { useCustomerList } from "@/hooks/useCustomerList";
 import {
   useAddOpeningBalanceMutation,
   useGetCreditStatementQuery,
@@ -33,9 +30,8 @@ const inputClass =
 
 export default function CreditLedgerView({ customerId }: { customerId?: string }) {
   const customers = useCustomers();
-  // Ledger from the API (Module 12) + browser ledger of demo customers, and every sale for the receipt links.
+  // Ledger from the API (Module 12), and the sales for the receipt links.
   const entries = useCreditEntries();
-  const { apiIds } = useCustomerList();
   const [recordOnApi, { isLoading: isSaving }] = useRecordCustomerPaymentMutation();
   const [addOpeningOnApi, { isLoading: isAddingOpening }] = useAddOpeningBalanceMutation();
   const [reverseOnApi, { isLoading: isReversing }] = useReverseCreditEntryMutation();
@@ -43,7 +39,7 @@ export default function CreditLedgerView({ customerId }: { customerId?: string }
   // Invoice number → sale, so each credit sale opens its own receipt.
   const saleIds = new Map(sales.map((sale) => [sale.invoiceNumber, sale.id]));
   const settings = useBusinessSettings();
-  const { session, can } = useAuthSession();
+  const { can } = useAuthSession();
 
   const [selectedId, setSelectedId] = useState(customerId ?? "");
   const [amount, setAmount] = useState("");
@@ -53,7 +49,7 @@ export default function CreditLedgerView({ customerId }: { customerId?: string }
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
-  // Opening balance (old register) and reversing a wrong entry — database customers only.
+  // Opening balance (old register) and reversing a wrong entry.
   const [openingAmount, setOpeningAmount] = useState("");
   const [openingDate, setOpeningDate] = useState("");
   const [openingNote, setOpeningNote] = useState("");
@@ -68,19 +64,16 @@ export default function CreditLedgerView({ customerId }: { customerId?: string }
   const totalReceivable = customers.reduce((total, customer) => total + Math.max(0, customer.outstanding), 0);
 
   const customer = customers.find((item) => item.id === selectedId);
-  const isApiCustomer = Boolean(customer && apiIds.has(customer.id));
   const statement = customer ? getCustomerStatement(customer.id, entries) : [];
 
-  // Database customers: only credit sales that still have an unpaid part (from the API).
+  // Only credit sales that still have an unpaid part (from the API).
   const { data: apiStatement } = useGetCreditStatementQuery(selectedId, {
-    skip: !isApiCustomer || !can("credit.view"),
+    skip: !customer || !can("credit.view"),
   });
-  const creditInvoices = isApiCustomer
-    ? (apiStatement?.openInvoices ?? []).map((invoice) => invoice.invoiceNumber)
-    : statement.filter((row) => row.type === "Credit sale").map((row) => row.reference);
+  const creditInvoices = (apiStatement?.openInvoices ?? []).map((invoice) => invoice.invoiceNumber);
 
   // Opening balances and reversals need "payments.view" (Owner, Manager, Accountant).
-  const canManage = isApiCustomer && can("payments.view");
+  const canManage = can("payments.view");
   const hasOpeningBalance = statement.some((row) => row.type === "Opening balance" && !row.reversed);
   const reverseRow = statement.find((row) => row.entryId && row.entryId === reverseId);
 
@@ -108,7 +101,6 @@ export default function CreditLedgerView({ customerId }: { customerId?: string }
         note: openingNote.trim() || undefined,
       }).unwrap();
 
-      logAudit(session?.name ?? "Unknown", "Opening balance added", `${saved.reference}: Rs. ${Number(openingAmount).toLocaleString("en-PK")} for ${customer?.name ?? "customer"}`);
       // The form hides once the customer has an opening balance, so the message shows under the payment form.
       setMessage(`Opening balance ${saved.reference} added.`);
       setOpeningAmount("");
@@ -126,7 +118,6 @@ export default function CreditLedgerView({ customerId }: { customerId?: string }
 
     try {
       const reversed = await reverseOnApi({ id: reverseId, reason: reverseReason.trim() }).unwrap();
-      logAudit(session?.name ?? "Unknown", `${reversed.type} reversed`, `${reversed.reference}: ${reverseReason.trim()}`);
       setReverseId("");
       setReverseReason("");
       setMessage(`${reversed.reference} was reversed.`);
@@ -135,49 +126,29 @@ export default function CreditLedgerView({ customerId }: { customerId?: string }
     }
   }
 
+  /** POST /api/credit-ledger/payments — money received from the customer. */
   async function handlePayment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
     setMessage("");
 
-    // Database customer: POST /api/credit-ledger/payments (the API checks the balance and gives the PAY- number).
-    if (isApiCustomer) {
-      try {
-        const saved = await recordOnApi({
-          customerId: selectedId,
-          amount: Number(amount),
-          method,
-          invoiceNumber: invoice || undefined,
-          note: note.trim() || undefined,
-        }).unwrap();
+    // The API checks the balance and gives the PAY- number.
+    try {
+      const saved = await recordOnApi({
+        customerId: selectedId,
+        amount: Number(amount),
+        method,
+        invoiceNumber: invoice || undefined,
+        note: note.trim() || undefined,
+      }).unwrap();
 
-        logAudit(session?.name ?? "Unknown", "Customer payment received", `${saved.reference}: Rs. ${Number(amount).toLocaleString("en-PK")} (${method})`);
-        setMessage(`Payment ${saved.reference} recorded.`);
-        setAmount("");
-        setInvoice("");
-        setNote("");
-      } catch (paymentError) {
-        setError(getApiErrorMessage(paymentError));
-      }
-      return;
+      setMessage(`Payment ${saved.reference} recorded.`);
+      setAmount("");
+      setInvoice("");
+      setNote("");
+    } catch (paymentError) {
+      setError(getApiErrorMessage(paymentError));
     }
-
-    // Demo customer: saved in the browser as before.
-    const result = recordCustomerPayment({
-      customerId: selectedId,
-      amount: Number(amount),
-      method,
-      invoiceNumber: invoice,
-      note,
-      recordedBy: session?.name ?? "Unknown",
-    }, entries);
-
-    if ("error" in result) return setError(result.error);
-
-    setMessage(`Payment ${result.reference} recorded.`);
-    setAmount("");
-    setInvoice("");
-    setNote("");
   }
 
   return (

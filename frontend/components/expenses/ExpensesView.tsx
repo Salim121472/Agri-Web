@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { Receipt, Plus } from "lucide-react";
 
+import FileLink from "@/components/ui/FileLink";
 import PageHeader from "@/components/ui/PageHeader";
 import {
   expenseCategories,
@@ -14,17 +15,42 @@ import { todayISO } from "@/data/inventory/ledger";
 import { formatDate } from "@/lib/format";
 import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
 import { useExpenseList } from "@/hooks/useExpenseList";
+import { useReverseExpenseMutation } from "@/redux/services/expensesApi";
 
 export default function ExpensesView() {
-  // Expenses from the API (Module 15).
-  const { expenses, isLoading, error } = useExpenseList();
   const [month, setMonth] = useState(todayISO().slice(0, 7));
   const [category, setCategory] = useState("All");
+  // Expenses of this month from the API (Module 15). Reversed ones are shown but never counted.
+  const { expenses, activeExpenses, isLoading, error } = useExpenseList(month);
 
-  const summary = getMonthlySummary(expenses, month);
+  // Reversing a wrong expense.
+  const [reverseOnApi, { isLoading: isReversing }] = useReverseExpenseMutation();
+  const [reverseId, setReverseId] = useState("");
+  const [reverseReason, setReverseReason] = useState("");
+  const [reverseError, setReverseError] = useState("");
+  const [message, setMessage] = useState("");
+
+  const summary = getMonthlySummary(activeExpenses, month);
   const rows = expenses
     .filter((item) => item.date.startsWith(month) && (category === "All" || item.category === category))
     .sort((a, b) => b.date.localeCompare(a.date));
+  const reverseItem = rows.find((item) => item.id === reverseId && !item.reversed);
+
+  /** POST /api/expenses/:id/reverse — undo a wrong expense. Nothing is deleted. */
+  async function handleReverse() {
+    setReverseError("");
+    setMessage("");
+    if (reverseReason.trim().length < 5) return setReverseError("Please enter a clear reason.");
+
+    try {
+      const reversed = await reverseOnApi({ id: reverseId, reason: reverseReason.trim() }).unwrap();
+      setReverseId("");
+      setReverseReason("");
+      setMessage(`Expense ${reversed.reference} (${formatExpenseCurrency(reversed.amount)}) was reversed and no longer counts.`);
+    } catch (reverseFailure) {
+      setReverseError(getApiErrorMessage(reverseFailure));
+    }
+  }
 
   return (
     <div className="space-y-7">
@@ -78,6 +104,37 @@ export default function ExpensesView() {
         </div>
       )}
 
+      {message && <p role="status" className="rounded-lg bg-[#E8F3EA] p-3 text-sm text-[#1E5A3B]">{message}</p>}
+
+      {/* Reverse a wrong expense */}
+      {reverseItem && (
+        <section className="space-y-3 rounded-xl border border-[#E7C2BD] bg-white p-4">
+          <p className="text-sm font-semibold text-[#A34E45]">
+            Reverse expense {reverseItem.reference}: {reverseItem.description} ({formatExpenseCurrency(reverseItem.amount)})
+          </p>
+          <p className="text-xs text-[#718075]">
+            The expense is kept for records but no longer counts in totals, profit or the cash summary. Use this only for a mistake.
+          </p>
+          <textarea
+            rows={2}
+            value={reverseReason}
+            onChange={(e) => setReverseReason(e.target.value)}
+            placeholder="Reason (required)"
+            aria-label="Reason for reversing"
+            className="w-full rounded-lg border border-[#DCE4DC] p-2 text-sm"
+          />
+          {reverseError && <p role="alert" className="text-xs text-red-600">{reverseError}</p>}
+          <div className="flex gap-2">
+            <button type="button" disabled={isReversing} onClick={handleReverse} className="h-10 rounded-lg bg-[#A34E45] px-4 text-xs font-semibold text-white">
+              Reverse expense
+            </button>
+            <button type="button" onClick={() => setReverseId("")} className="h-10 rounded-lg border border-[#DCE4DC] bg-white px-4 text-xs font-semibold text-[#26392B]">
+              Keep it
+            </button>
+          </div>
+        </section>
+      )}
+
       <div className="overflow-x-auto rounded-xl border border-[#E1E4DD] bg-white">
         <table className="w-full min-w-[720px] text-left text-sm">
           <thead className="bg-[#F2F0EC]">
@@ -95,10 +152,36 @@ export default function ExpensesView() {
                 <td className="px-5 py-3">
                   {item.description}
                   {item.notes && <span className="block text-xs text-[#718075]">{item.notes}</span>}
+                  {item.reversed ? (
+                    <span className="block text-xs font-semibold text-[#A34E45]">
+                      Reversed — not counted
+                      {item.reverseReason && (
+                        <span className="block font-normal text-[#718075]">
+                          {item.reversedBy && `${item.reversedBy}: `}
+                          {item.reverseReason}
+                        </span>
+                      )}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReverseId(item.id);
+                        setReverseReason("");
+                        setReverseError("");
+                        setMessage("");
+                      }}
+                      className="block text-xs font-semibold text-[#A34E45] hover:underline"
+                    >
+                      Reverse
+                    </button>
+                  )}
                 </td>
                 <td className="px-5 py-3">{item.paidVia}</td>
                 <td className="px-5 py-3 font-semibold">{formatExpenseCurrency(item.amount)}</td>
-                <td className="px-5 py-3 text-xs">{item.receiptName ?? "—"}</td>
+                <td className="px-5 py-3 text-xs">
+                  {item.receiptUrl ? <FileLink path={item.receiptUrl} label={item.receiptName ?? "View receipt"} /> : (item.receiptName ?? "—")}
+                </td>
                 <td className="px-5 py-3 text-xs">{item.recordedBy ?? "—"}</td>
               </tr>
             ))}

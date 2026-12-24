@@ -18,6 +18,7 @@ import { PermissionsGuard } from './common/guards/permissions.guard';
 import { RolesGuard } from './common/guards/roles.guard';
 import { validateEnv } from './config/env.validation';
 import { ExpensesModule } from './expenses/expenses.module';
+import { FilesModule } from './files/files.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { MailModule } from './mail/mail.module';
 import { NotificationsModule } from './notifications/notifications.module';
@@ -57,6 +58,9 @@ import { UsersModule } from './users/users.module';
     PrismaModule,
     MailModule,
     SecurityEventsModule,
+
+    // File uploads (Modules 5, 9 and 15)
+    FilesModule,
 
     // Module 1
     AuthModule,

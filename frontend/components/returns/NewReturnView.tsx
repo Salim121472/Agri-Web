@@ -1,37 +1,27 @@
 "use client";
 
-import { useMemo, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 
-import { getBatchBalance } from "@/data/inventory/ledger";
 import {
   returnKinds,
   refundMethods,
   resolutionLabels,
   conditionLabels,
-  getReturnedQuantity,
   formatReturnCurrency,
   type ReturnCondition,
   type ReturnKind,
   type ReturnResolution,
   type RefundMethod,
 } from "@/data/returns/returns";
-import {
-  createReturn,
-  getSaleReturnLines,
-  getPurchaseReturnLines,
-} from "@/data/returns/returnActions";
-import { logAudit } from "@/data/audit-logs/auditLogs";
 import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
 import { formatDate } from "@/lib/format";
-import { useInventory } from "@/hooks/useInventory";
-import { useProducts } from "@/hooks/useProducts";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useSaleList } from "@/hooks/useSaleList";
 import { usePurchaseList } from "@/hooks/usePurchaseList";
 import { useSupplierList } from "@/hooks/useSupplierList";
-import { useReturnList } from "@/hooks/useReturnList";
 import { useAuthSession } from "@/hooks/useAuthSession";
 import { useCreateReturnMutation, useGetReturnSourceQuery } from "@/redux/services/returnsApi";
 
@@ -42,14 +32,13 @@ const inputLabel = "mb-2 block text-xs font-semibold text-[#657469]";
 
 export default function NewReturnView() {
   const router = useRouter();
-  const { session } = useAuthSession();
-  const inventory = useInventory();
-  const products = useProducts();
-  // Sales, purchases and suppliers from the API (Modules 11, 9, 8), then the browser-saved demo records.
-  const { sales, apiIds: saleApiIds } = useSaleList();
-  const { purchases, apiIds: purchaseApiIds } = usePurchaseList();
+  const { can } = useAuthSession();
+  const [search, setSearch] = useState("");
+  const query = useDebouncedValue(search.trim());
+  // The API searches every completed sale (Module 11), so old invoices can be found too.
+  const { sales, isFetching: isSearching } = useSaleList({ search: query || undefined, status: "Completed", limit: 100 });
+  const { purchases } = usePurchaseList();
   const { suppliers } = useSupplierList();
-  const { returns } = useReturnList();
   const [createOnApi, { isLoading: isSaving }] = useCreateReturnMutation();
 
   const [type, setType] = useState<ReturnKind>("Customer return");
@@ -63,57 +52,26 @@ export default function NewReturnView() {
   const [error, setError] = useState("");
 
   const isCustomerReturn = type === "Customer return";
+  // Supplier returns show purchase costs, so they need access to Purchases (not for Cashiers).
+  const kinds = returnKinds.filter((kind) => kind === "Customer return" || can("purchases.view"));
 
   // Only completed sales and received purchases can be returned.
   const documents = isCustomerReturn
-    ? sales
-        .filter((sale) => sale.status === "Completed")
-        .map((sale) => ({ id: sale.id, label: `${sale.invoiceNumber} · ${sale.customerName} · ${formatDate(sale.date)}` }))
+    ? sales.map((sale) => ({ id: sale.id, label: `${sale.invoiceNumber} · ${sale.customerName} · ${formatDate(sale.date)}` }))
     : purchases
         .filter((purchase) => purchase.status === "Received")
         .map((purchase) => ({
           id: purchase.id,
           label: `${purchase.purchaseNumber} · ${suppliers.find((item) => item.id === purchase.supplierId)?.name ?? "Supplier"} · ${formatDate(purchase.receivedDate ?? purchase.invoiceDate)}`,
-        }));
+        }))
+        .filter((document) => document.label.toLowerCase().includes(query.toLowerCase()));
 
-  const sale = isCustomerReturn ? sales.find((item) => item.id === sourceId) : undefined;
-  const purchase = isCustomerReturn ? undefined : purchases.find((item) => item.id === sourceId);
-
-  // Database document: GET /api/returns/source gives its lines and how many units can still be returned.
-  const isApiSource = isCustomerReturn ? saleApiIds.has(sourceId) : purchaseApiIds.has(sourceId);
-  const { currentData: apiSource, error: sourceError } = useGetReturnSourceQuery(
+  // GET /api/returns/source gives the lines of the document and how many units can still be returned.
+  const { currentData: source, error: sourceError } = useGetReturnSourceQuery(
     { type, sourceId },
-    { skip: !isApiSource, refetchOnMountOrArgChange: true }
+    { skip: !sourceId, refetchOnMountOrArgChange: true }
   );
-
-  // Lines of the selected document with how many units can still be returned.
-  const lines = useMemo(() => {
-    if (isApiSource) {
-      return (apiSource?.lines ?? []).map((item) => ({ ...item, key: `${item.productId}|${item.batchId}` }));
-    }
-
-    // Demo document saved in the browser: calculated here as before.
-    const productNames = new Map(products.map((product) => [product.id, `${product.name} ${product.pack}`]));
-    const raw = sale
-      ? getSaleReturnLines(sale)
-      : purchase
-        ? getPurchaseReturnLines(purchase, inventory, productNames)
-        : [];
-
-    return raw.map((line) => {
-      const returnable = line.quantity - getReturnedQuantity(returns, sourceId, line.productId, line.batchId);
-      const inStock = getBatchBalance(line.batchId, inventory.movements);
-
-      return {
-        ...line,
-        key: `${line.productId}|${line.batchId}`,
-        productName: productNames.get(line.productId) ?? line.productName,
-        // A supplier return can only send back units that are still in the batch.
-        maxQuantity: isCustomerReturn ? returnable : Math.min(returnable, inStock),
-        inStock,
-      };
-    });
-  }, [isApiSource, apiSource, sale, purchase, products, inventory, returns, sourceId, isCustomerReturn]);
+  const lines = (source?.lines ?? []).map((item) => ({ ...item, key: `${item.productId}|${item.batchId}` }));
 
   const line = lines.find((item) => item.key === lineKey);
   const parsedQty = Number(quantity);
@@ -121,7 +79,7 @@ export default function NewReturnView() {
   const value = line && validQty ? Math.round(parsedQty * line.unitValue * 100) / 100 : null;
 
   const resolutionOptions: ReturnResolution[] = isCustomerReturn
-    ? ["Refund", ...(sale?.customerId ? (["Credit"] as const) : []), "No financial adjustment"]
+    ? ["Refund", ...(source?.partyId ? (["Credit"] as const) : []), "No financial adjustment"]
     : ["Credit", "Refund", "No financial adjustment"];
 
   const stockEffect = !line || !validQty
@@ -134,61 +92,41 @@ export default function NewReturnView() {
 
   function changeType(next: ReturnKind) {
     setType(next);
+    setSearch("");
     setSourceId("");
     setLineKey("");
     setResolution(next === "Supplier return" ? "Credit" : "Refund");
     setError("");
   }
 
-  /** Database document: POST /api/returns. Demo document: saved in the browser as before. */
+  /** POST /api/returns: saved as Pending. The API calculates the value and gives the return number. */
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
 
     if (!line) return setError("Select the original document and the product line.");
+    if (reason.trim().length < 5) return setError("Please enter a clear reason (at least 5 characters).");
 
-    if (isApiSource) {
-      if (reason.trim().length < 5) return setError("Please enter a clear reason (at least 5 characters).");
-      try {
-        const saved = await createOnApi({
-          type,
-          sourceId,
-          items: [
-            {
-              productId: line.productId,
-              batchId: line.batchId,
-              quantity: parsedQty,
-              ...(isCustomerReturn ? { condition } : {}),
-            },
-          ],
-          reason: reason.trim(),
-          resolution,
-          ...(resolution === "Refund" ? { refundMethod } : {}),
-        }).unwrap();
-        logAudit(session?.name ?? "Unknown", "Return requested", `${saved.returnNumber} (${saved.type}) for ${saved.reference}: ${parsedQty} × ${line.productName}, ${formatReturnCurrency(saved.value)}`);
-        router.push(`/dashboard/returns?view=details&id=${encodeURIComponent(saved.id)}`);
-      } catch (saveError) {
-        setError(getApiErrorMessage(saveError));
-      }
-      return;
+    try {
+      const saved = await createOnApi({
+        type,
+        sourceId,
+        items: [
+          {
+            productId: line.productId,
+            batchId: line.batchId,
+            quantity: parsedQty,
+            ...(isCustomerReturn ? { condition } : {}),
+          },
+        ],
+        reason: reason.trim(),
+        resolution,
+        ...(resolution === "Refund" ? { refundMethod } : {}),
+      }).unwrap();
+      router.push(`/dashboard/returns?view=details&id=${encodeURIComponent(saved.id)}`);
+    } catch (saveError) {
+      setError(getApiErrorMessage(saveError));
     }
-
-    const result = createReturn({
-      type,
-      sourceId,
-      productId: line.productId,
-      productName: line.productName,
-      batchId: line.batchId,
-      quantity: parsedQty,
-      reason,
-      resolution,
-      refundMethod: resolution === "Refund" ? refundMethod : undefined,
-      condition: isCustomerReturn ? condition : undefined,
-      createdBy: session?.name ?? "Unknown",
-    });
-
-    if ("error" in result) return setError(result.error);
-    router.push(`/dashboard/returns?view=details&id=${encodeURIComponent(result.record.id)}`);
   }
 
   return (
@@ -212,13 +150,28 @@ export default function NewReturnView() {
             <label>
               <span className={inputLabel}>Return type *</span>
               <select value={type} onChange={(event) => changeType(event.target.value as ReturnKind)} className={inputClass}>
-                {returnKinds.map((kind) => (
+                {kinds.map((kind) => (
                   <option key={kind}>{kind}</option>
                 ))}
               </select>
             </label>
 
-            <label className="xl:col-span-2">
+            <label>
+              <span className={inputLabel}>{isCustomerReturn ? "Find invoice" : "Find purchase"}</span>
+              <input
+                type="search"
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                  setSourceId("");
+                  setLineKey("");
+                }}
+                placeholder={isCustomerReturn ? "Invoice no. or customer" : "Purchase no. or supplier"}
+                className={inputClass}
+              />
+            </label>
+
+            <label>
               <span className={inputLabel}>{isCustomerReturn ? "Sales invoice *" : "Purchase *"}</span>
               <select
                 required
@@ -230,7 +183,13 @@ export default function NewReturnView() {
                 }}
                 className={inputClass}
               >
-                <option value="">{documents.length === 0 ? `No ${isCustomerReturn ? "completed sales" : "received purchases"} yet` : "Select…"}</option>
+                <option value="">
+                  {documents.length > 0
+                    ? "Select…"
+                    : isCustomerReturn && isSearching
+                      ? "Loading…"
+                      : `No ${isCustomerReturn ? "completed sales" : "received purchases"} found`}
+                </option>
                 {documents.map((document) => (
                   <option key={document.id} value={document.id}>{document.label}</option>
                 ))}

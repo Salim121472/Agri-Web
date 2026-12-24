@@ -18,9 +18,11 @@ import { useAuthSession } from "@/hooks/useAuthSession";
 import { useCategories } from "@/hooks/useCategories";
 import { useBrands } from "@/hooks/useBrands";
 import { useBusinessSettings } from "@/hooks/useBusinessSettings";
+import { acceptedTypes, checkFile, getImageUrl, MAX_FILE_MB } from "@/data/files/files";
 import { useProducts, useProductsLoading } from "@/hooks/useProducts";
 import { logAudit } from "@/data/audit-logs/auditLogs";
 import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
+import { useUploadFileMutation } from "@/redux/services/filesApi";
 import {
   useCreateProductMutation,
   useUpdateProductMutation,
@@ -107,6 +109,12 @@ const fields: {
 
 const MAX_IMAGES = 4;
 
+/** One picture in the form: already saved (`path`), or just chosen (`file`) and uploaded on save. */
+type FormImage = { path?: string; file?: File; preview: string };
+
+const toFormImages = (product: Product | undefined): FormImage[] =>
+  (product?.images ?? []).map((path) => ({ path, preview: getImageUrl(path) }));
+
 /** Form values of a saved product (edit mode). */
 const toFormValues = (product: Product): ProductFormValues => ({
   name: product.name,
@@ -138,7 +146,8 @@ export default function AddProductForm({ productId }: Props) {
   // POST /api/products (new) and PATCH /api/products/:id (edit).
   const [createProduct, { isLoading: creating }] = useCreateProductMutation();
   const [updateProduct, { isLoading: updating }] = useUpdateProductMutation();
-  const saving = creating || updating;
+  const [uploadFile, { isLoading: uploading }] = useUploadFileMutation();
+  const saving = creating || updating || uploading;
 
   const existing = productId
     ? products.find((product) => product.id === productId)
@@ -155,7 +164,7 @@ export default function AddProductForm({ productId }: Props) {
   const [isPublished, setIsPublished] = useState(existing?.isPublished ?? false);
     const [isFeatured, setIsFeatured] = useState(existing?.isFeatured ?? false);
   const [labelVerified, setLabelVerified] = useState(existing?.labelVerified ?? false);
-  const [images, setImages] = useState<File[]>([]);
+  const [images, setImages] = useState<FormImage[]>(() => toFormImages(existing));
   const [error, setError] = useState("");
 
   // After a page reload the products arrive a moment later: fill the form once they do.
@@ -167,6 +176,7 @@ export default function AddProductForm({ productId }: Props) {
     setIsPublished(existing.isPublished);
     setIsFeatured(existing.isFeatured ?? false);
     setLabelVerified(existing.labelVerified);
+    setImages(toFormImages(existing));
   }
 
   // The default low-stock level can also arrive a moment later. A level the user typed is kept.
@@ -229,8 +239,16 @@ export default function AddProductForm({ productId }: Props) {
   function addImages(files: FileList | null) {
     if (!files) return;
 
-    const selected = Array.from(files).filter((file) => file.type.startsWith("image/"));
-    setImages((current) => [...current, ...selected].slice(0, MAX_IMAGES));
+    const selected = Array.from(files);
+    const problem = selected.map((file) => checkFile(file, "products")).find(Boolean);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+
+    const added = selected.map((file) => ({ file, preview: URL.createObjectURL(file) }));
+    setImages((current) => [...current, ...added].slice(0, MAX_IMAGES));
+    setError("");
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -288,8 +306,21 @@ export default function AddProductForm({ productId }: Props) {
     const manufacturerId = manufacturers.find((item) => item.name === values.manufacturer)?.id ?? null;
     const published = isActive && labelVerified && isPublished;
 
-    // Stock and images are not sent: stock comes from purchases and batches,
-    // and images are uploaded once file storage is connected.
+    // New pictures are uploaded first. Each path is kept in the form, so if saving
+    // fails and staff try again, the same picture is not uploaded twice.
+    const imagePaths: string[] = [];
+    try {
+      for (const image of images) {
+        const path = image.path ?? (await uploadFile({ area: "products", file: image.file as File }).unwrap()).url;
+        imagePaths.push(path);
+        setImages((current) => current.map((item) => (item.preview === image.preview ? { ...item, path } : item)));
+      }
+    } catch (uploadError) {
+      setError(getApiErrorMessage(uploadError));
+      return;
+    }
+
+    // Stock is not sent: it comes from purchases and batches.
     const input = {
       name: values.name.trim(),
       sku,
@@ -311,6 +342,7 @@ export default function AddProductForm({ productId }: Props) {
       isPublished: published,
       labelVerified,
       isFeatured: published && isFeatured,
+      images: imagePaths,
     };
 
     let saved: ApiProduct;
@@ -435,15 +467,18 @@ export default function AddProductForm({ productId }: Props) {
             </p>
 
             <div className="mt-2 flex flex-wrap items-center gap-2">
-              {images.map((file, index) => (
+              {images.map((image, index) => (
                 <span
-                  key={`${file.name}-${index}`}
+                  key={image.preview}
                   className="inline-flex max-w-full items-center gap-2 rounded-lg bg-[#EEF4EE] px-3 py-2 text-xs text-[#2A4A33]"
                 >
-                  <span className="truncate">{file.name}</span>
+                  {/* eslint-disable-next-line @next/next/no-img-element -- also shows pictures that are not uploaded yet */}
+                  <img src={image.preview} alt={`Product image ${index + 1}`} className="h-12 w-12 rounded object-cover" />
+                  <span className="truncate">{image.file?.name ?? `Image ${index + 1}`}</span>
                   <button
                     type="button"
-                    aria-label={`Remove ${file.name}`}
+                    aria-label={`Remove image ${index + 1}`}
+                    disabled={saving}
                     onClick={() => setImages((current) => current.filter((_, i) => i !== index))}
                   >
                     <X size={14} />
@@ -457,7 +492,7 @@ export default function AddProductForm({ productId }: Props) {
                   Add image
                   <input
                     type="file"
-                    accept="image/*"
+                    accept={acceptedTypes.products.join(",")}
                     multiple
                     className="sr-only"
                     onChange={(event) => {
@@ -470,7 +505,7 @@ export default function AddProductForm({ productId }: Props) {
             </div>
 
             <p className="mt-2 text-[11px] text-[#849086]">
-              Images are uploaded to file storage once the backend is connected.
+              JPG, PNG or WEBP, up to {MAX_FILE_MB} MB each. The first image is shown on the website.
             </p>
           </div>
 

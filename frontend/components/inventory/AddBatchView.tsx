@@ -9,10 +9,9 @@ import {
   isBatchNumberTaken,
   todayISO,
 } from "@/data/inventory/ledger";
-import { supplierStore } from "@/data/suppliers/suppliers";
 import { useInventory } from "@/hooks/useInventory";
-import { useLocalStore } from "@/hooks/useLocalStore";
 import { useProducts } from "@/hooks/useProducts";
+import { useSupplierList } from "@/hooks/useSupplierList";
 import { useAuthSession } from "@/hooks/useAuthSession";
 import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
 import { useCreateOpeningBatchMutation } from "@/redux/services/batchesApi";
@@ -29,7 +28,8 @@ export default function AddBatchView() {
   const router = useRouter();
   const inventory = useInventory();
   const products = useProducts();
-  const suppliers = useLocalStore(supplierStore);
+  // Suppliers from the API (Module 8).
+  const { suppliers } = useSupplierList();
   const { can } = useAuthSession();
   const [createOpeningBatch, { isLoading }] = useCreateOpeningBatchMutation();
 
@@ -45,13 +45,14 @@ export default function AddBatchView() {
   const selectedProduct = products.find((product) => product.id === productId);
   const canSeeCost = can("products.cost");
 
+  const expiryStatus = getExpiryStatus(expiryDate, inventory.expiryWarningDays);
   const expiryNote = !expiryDate
     ? "Enter the expiry date to check the batch."
     : manufacturingDate && expiryDate <= manufacturingDate
       ? "Expiry must be after the manufacturing date."
-      : getExpiryStatus(expiryDate) === "Expired"
+      : expiryStatus === "Expired"
         ? "This batch is already expired. It will be recorded but cannot be sold."
-        : getExpiryStatus(expiryDate) === "Expiring"
+        : expiryStatus === "Expiring"
           ? "Expiring soon — FEFO will sell this batch before later ones."
           : "Valid batch. It becomes sellable as soon as it is saved.";
 
@@ -65,7 +66,6 @@ export default function AddBatchView() {
     }
 
     try {
-      // The supplier is not sent yet: the API links batches to suppliers once Module 8 is connected.
       // The signed-in user is saved as "recorded by" by the API.
       await createOpeningBatch({
         productId,
@@ -73,6 +73,7 @@ export default function AddBatchView() {
         manufacturingDate: manufacturingDate || undefined,
         expiryDate,
         quantity: Number(quantity),
+        supplierId: supplierId || undefined,
         // Roles without cost access do not send it: the API records the product's current cost.
         unitCost: canSeeCost ? Number(unitCost) : undefined,
       }).unwrap();

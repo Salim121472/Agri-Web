@@ -26,6 +26,7 @@ import { getStockState } from "@/data/products/products";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { useInventory } from "@/hooks/useInventory";
 import { useProducts } from "@/hooks/useProducts";
+import { useAuthSession } from "@/hooks/useAuthSession";
 
 const movementTones: Record<MovementType, "success" | "warning" | "danger" | "neutral"> = {
   "Opening stock": "neutral",
@@ -52,6 +53,7 @@ const linkClass =
 export default function InventoryView() {
   const inventory = useInventory();
   const products = useProducts();
+  const { can } = useAuthSession();
   const [productFilter, setProductFilter] = useState("All");
 
   const productName = (id: string) => {
@@ -72,7 +74,10 @@ export default function InventoryView() {
   ).length;
 
   const summary = [
-    { title: "Sellable Stock Value", value: formatCurrency(stockValue), note: "Non-expired batches at cost", icon: CircleDollarSign, tone: "bg-[#E7F2E9] text-[#287B4B]" },
+    // Batch costs are not sent to roles without cost access, so the value would wrongly show Rs. 0.
+    ...(can("products.cost")
+      ? [{ title: "Sellable Stock Value", value: formatCurrency(stockValue), note: "Non-expired batches at cost", icon: CircleDollarSign, tone: "bg-[#E7F2E9] text-[#287B4B]" }]
+      : []),
     { title: "Low / Out of Stock", value: `${lowStock} products`, note: "At or below the low-stock level", icon: TriangleAlert, tone: "bg-[#FFF1DA] text-[#B5761C]" },
     { title: "Expired Batches", value: `${expiredBatches} batches`, note: "Still on hand — cannot be sold", icon: CalendarClock, tone: "bg-[#FCEBE9] text-[#B34B3D]" },
   ];
@@ -237,7 +242,7 @@ export default function InventoryView() {
       </section>
 
       <p className="pb-3 text-center text-xs text-[#919D92]">
-        Demo data saved in this browser. The backend will record the same movements.
+        Stock is calculated from the movements saved in the database.
       </p>
     </div>
   );

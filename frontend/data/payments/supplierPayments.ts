@@ -1,5 +1,7 @@
-import { createLocalStore } from "@/lib/localStore";
-
+/*
+ * Supplier payments (Module 13). They come from the database (GET /api/supplier-payments) and
+ * lower the supplier payable. A wrong payment is reversed, never deleted.
+ */
 
 export type SupplierPaymentMethod =
   | "Cash"
@@ -20,12 +22,6 @@ export type SupplierPayment = {
   reversed?: boolean;
 };
 
-/**
- * Fixed payments shown after the browser-saved ones. Empty: real payments come from the database
- * (GET /api/supplier-payments, Module 13). The demo payments were removed.
- */
-export const initialSupplierPayments: SupplierPayment[] = [];
-
 export function formatPaymentCurrency(amount: number) {
   return `Rs. ${amount.toLocaleString("en-PK", {
     minimumFractionDigits: 0,
@@ -42,13 +38,3 @@ export function formatPaymentDate(date: string) {
     year: "numeric",
   }).format(new Date(year, month - 1, day));
 }
-
-/**
- * Supplier payments recorded in the app (after the demo history above).
- * These reduce supplier payables. Replace with the NestJS payments API later.
- */
-export const supplierPaymentStore = createLocalStore<SupplierPayment[]>(
-  "agribusiness-demo-supplier-payments-v3",
-  [],
-  Array.isArray
-);

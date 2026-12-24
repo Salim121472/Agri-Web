@@ -1,9 +1,7 @@
-import { createLocalStore } from "@/lib/localStore";
-
 /*
  * Customers (Module 10).
- * Total purchases, last purchase and outstanding balance are calculated from
- * sales and the credit ledger — never typed in.
+ * Customers come from the database (GET /api/customers). Total purchases, last purchase and
+ * outstanding balance are calculated by the API from sales and the credit ledger — never typed in.
  */
 
 export type CustomerStatus = "Active" | "Inactive";
@@ -21,18 +19,6 @@ export type Customer = {
   status: CustomerStatus;
   notes?: string;
 };
-
-/**
- * Browser-saved customers. Empty: real customers come from the database (GET /api/customers, Module 10).
- * The demo customers were removed.
- */
-const initialCustomers: Customer[] = [];
-
-export const customerStore = createLocalStore<Customer[]>(
-  "agribusiness-demo-customers-v3",
-  initialCustomers,
-  Array.isArray
-);
 
 /** Walk-in sales use this generic customer. Credit sales must use a real customer. */
 export const WALK_IN = "Walk-in customer";

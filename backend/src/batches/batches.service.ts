@@ -12,7 +12,7 @@ import type {
   StockQuery,
 } from './dto/batches.dto';
 
-/** Batches within this many days of expiry are "Expiring" (same as EXPIRY_WARNING_DAYS in the frontend). */
+/** Used when no expiry alert window is saved in Settings (same as EXPIRY_WARNING_DAYS in the frontend). */
 export const EXPIRY_WARNING_DAYS = 60;
 
 const DAY_MS = 86_400_000;
@@ -36,7 +36,8 @@ export type FefoAllocation = { batchId: string; batchNumber: string; quantity: n
  * - A product can have many batches, each with its own expiry date and unit cost.
  * - A batch's quantity is never stored or typed in: it is the sum of its rows in the
  *   stock ledger (InventoryTransaction). Adding opening stock writes one OPENING_STOCK row.
- * - Expiry status is worked out from today's date: Expired, Expiring (≤ 60 days) or Safe.
+ * - Expiry status is worked out from today's date: Expired, Expiring or Safe. "Expiring" means within
+ *   the longest expiry alert window in Settings (Module 24).
  * - FEFO: sales take stock from the earliest-expiring non-expired batch first.
  *   Expired batches are never sellable. allocateFefo() and getProductStock() are
  *   exported for POS (Module 11) and the other modules that move stock.
@@ -115,9 +116,9 @@ export class BatchesService {
     return [...products.values()];
   }
 
-  /** Expiry alerts: batches with stock that are expired or expire within `days` (default 60). */
+  /** Expiry alerts: batches with stock that are expired or expire within `days` (default: the window in Settings). */
   async expiryAlerts(query: ExpiryAlertsQuery, user: AuthUser) {
-    const days = query.days ?? EXPIRY_WARNING_DAYS;
+    const days = query.days ?? (await this.expiryWindowDays());
     const lastDay = this.dateFromIso(this.addDays(this.todayIso(), days));
 
     const batches = await this.prisma.productBatch.findMany({
@@ -162,6 +163,11 @@ export class BatchesService {
       throw new BadRequestException('Expiry date must be after the manufacturing date.');
     }
 
+    if (dto.supplierId) {
+      const supplier = await this.prisma.supplier.findUnique({ where: { id: dto.supplierId }, select: { id: true } });
+      if (!supplier) throw new BadRequestException('Select a valid supplier.');
+    }
+
     await this.assertBatchNumberFree(dto.productId, dto.batchNumber);
 
     // Roles without cost access record the product's current cost price.
@@ -182,6 +188,7 @@ export class BatchesService {
             expiryDate: this.dateFromIso(dto.expiryDate),
             receivedDate: this.dateFromIso(today),
             unitCost,
+            supplierId: dto.supplierId ?? null,
           },
           include: batchInclude,
         });
@@ -251,6 +258,12 @@ export class BatchesService {
 
   // ─── Helpers ─────────────────────────────────────────────────────────────
 
+  /** The longest expiry alert window saved in Settings (Module 24). */
+  private async expiryWindowDays(db: Db = this.prisma) {
+    const settings = await db.businessSetting.findUnique({ where: { id: 1 }, select: { expiryAlertDays: true } });
+    return settings?.expiryAlertDays.length ? Math.max(...settings.expiryAlertDays) : EXPIRY_WARNING_DAYS;
+  }
+
   /** Adds each batch's balance (sum of its ledger rows) and expiry status. */
   private async withBalances(batches: BatchRecord[], db: Db = this.prisma) {
     const sums = batches.length
@@ -260,13 +273,14 @@ export class BatchesService {
           _sum: { quantity: true },
         })
       : [];
+    const windowDays = await this.expiryWindowDays(db);
     const balances = new Map(sums.map((sum) => [sum.batchId, sum._sum.quantity ?? 0]));
 
     return batches.map((batch) => {
       const expiryDate = this.isoFromDate(batch.expiryDate);
       const daysToExpiry = this.daysBetween(this.todayIso(), expiryDate);
       const status: ExpiryStatus =
-        daysToExpiry < 0 ? 'Expired' : daysToExpiry <= EXPIRY_WARNING_DAYS ? 'Expiring' : 'Safe';
+        daysToExpiry < 0 ? 'Expired' : daysToExpiry <= windowDays ? 'Expiring' : 'Safe';
 
       return { batch, balance: balances.get(batch.id) ?? 0, status, daysToExpiry };
     });
@@ -303,7 +317,7 @@ export class BatchesService {
       productPack: batch.product.packSize,
       productSku: batch.product.sku,
       batchNumber: batch.batchNumber,
-      // Set when the batch came from a received purchase (Module 9). Opening stock has none.
+      // From the received purchase (Module 9), or chosen when opening stock was added.
       supplierId: batch.supplierId,
       purchaseId: batch.purchaseId,
       ...(batch.manufacturingDate ? { manufacturingDate: this.isoFromDate(batch.manufacturingDate) } : {}),

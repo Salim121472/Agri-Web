@@ -5,10 +5,9 @@ import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, Trash2 } from "lucide-react";
 
+import FileLink from "@/components/ui/FileLink";
+import { acceptedTypes, checkFile, MAX_FILE_MB } from "@/data/files/files";
 import {
-  saveDraftPurchase,
-  receivePurchase,
-  nextPurchaseNumber,
   validatePurchase,
   getPurchaseSubtotal,
   getPurchaseTotal,
@@ -16,19 +15,18 @@ import {
   type Purchase,
 } from "@/data/purchases/purchases";
 import { todayISO } from "@/data/inventory/ledger";
-import { logAudit } from "@/data/audit-logs/auditLogs";
 import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
 import { useProducts } from "@/hooks/useProducts";
-import { useAuthSession } from "@/hooks/useAuthSession";
 import { usePurchaseList } from "@/hooks/usePurchaseList";
 import { useSupplierList } from "@/hooks/useSupplierList";
+import { useUploadFileMutation } from "@/redux/services/filesApi";
 import {
   useCreatePurchaseMutation,
   useGetNextPurchaseNumberQuery,
   useReceivePurchaseMutation,
   useUpdatePurchaseMutation,
 } from "@/redux/services/purchasesApi";
-import type { PurchaseInput } from "@/types/purchases";
+import type { PurchaseInput, PurchasePaymentMethod } from "@/types/purchases";
 
 const inputClass =
   "h-10 w-full rounded-lg border border-[#DCE4DC] bg-white px-3 text-sm outline-none focus:border-[#1E5A3B] focus:ring-2 focus:ring-[#1E5A3B]/10";
@@ -72,22 +70,19 @@ export default function NewPurchaseView(props: Props) {
 
 function PurchaseForm({ purchaseId, supplierId: presetSupplier }: Props) {
   const router = useRouter();
-  // Purchases and suppliers from the API (Modules 9 and 8), then the browser-saved demo records.
-  const { purchases, apiIds } = usePurchaseList();
-  const { suppliers, apiIds: supplierApiIds } = useSupplierList();
+  // Purchases and suppliers from the API (Modules 9 and 8).
+  const { purchases } = usePurchaseList();
+  const { suppliers } = useSupplierList();
   const products = useProducts();
-  const { session, can } = useAuthSession();
 
   const existing = purchases.find((purchase) => purchase.id === purchaseId);
 
-  // New purchases are saved in the database. A browser-saved demo draft is still edited in the browser.
-  const savesToApi = existing ? apiIds.has(existing.id) : can("purchases.view");
-
-  const nextNumberQuery = useGetNextPurchaseNumberQuery(undefined, { skip: !savesToApi || Boolean(existing) });
+  const nextNumberQuery = useGetNextPurchaseNumberQuery(undefined, { skip: Boolean(existing) });
   const [createOnApi, { isLoading: isCreating }] = useCreatePurchaseMutation();
   const [updateOnApi, { isLoading: isUpdating }] = useUpdatePurchaseMutation();
   const [receiveOnApi, { isLoading: isReceiving }] = useReceivePurchaseMutation();
-  const isSaving = isCreating || isUpdating || isReceiving;
+  const [uploadFile, { isLoading: isUploading }] = useUploadFileMutation();
+  const isSaving = isCreating || isUpdating || isReceiving || isUploading;
 
   /** Set after the first API save, so a second click edits the same draft instead of adding another. */
   const [savedId, setSavedId] = useState<string | null>(null);
@@ -98,7 +93,13 @@ function PurchaseForm({ purchaseId, supplierId: presetSupplier }: Props) {
   const [discount, setDiscount] = useState(String(existing?.discount ?? 0));
   const [additionalCosts, setAdditionalCosts] = useState(String(existing?.additionalCosts ?? 0));
   const [paidAmount, setPaidAmount] = useState(String(existing?.paidAmount ?? 0));
+  // No default for a new purchase: a wrong method would make the cash in the till wrong.
+  const [paymentMethod, setPaymentMethod] = useState<PurchasePaymentMethod | "">(existing?.paymentMethod ?? "");
   const [notes, setNotes] = useState(existing?.notes ?? "");
+  /** Path of the uploaded supplier invoice. Empty = none. */
+  const [invoiceUrl, setInvoiceUrl] = useState(existing?.invoiceAttachmentUrl ?? "");
+  /** Chosen now, uploaded when the purchase is saved. */
+  const [invoiceFile, setInvoiceFile] = useState<File | null>(null);
   const [items, setItems] = useState<ItemDraft[]>(
     existing
       ? existing.items.map((item) => ({
@@ -143,10 +144,8 @@ function PurchaseForm({ purchaseId, supplierId: presetSupplier }: Props) {
   }
 
   const purchase: Purchase = {
-    id: existing?.id ?? savedId ?? crypto.randomUUID(),
-    purchaseNumber:
-      existing?.purchaseNumber ??
-      (savesToApi ? nextNumberQuery.data?.purchaseNumber ?? "" : nextPurchaseNumber(purchases)),
+    id: existing?.id ?? savedId ?? "",
+    purchaseNumber: existing?.purchaseNumber ?? nextNumberQuery.data?.purchaseNumber ?? "",
     supplierId,
     invoiceDate,
     supplierInvoice: supplierInvoice.trim(),
@@ -154,6 +153,7 @@ function PurchaseForm({ purchaseId, supplierId: presetSupplier }: Props) {
     discount: Number(discount) || 0,
     additionalCosts: Number(additionalCosts) || 0,
     paidAmount: Number(paidAmount) || 0,
+    paymentMethod: Number(paidAmount) > 0 ? paymentMethod || undefined : undefined,
     notes: notes.trim() || undefined,
     items: items.map((item) => ({
       id: item.id,
@@ -170,23 +170,23 @@ function PurchaseForm({ purchaseId, supplierId: presetSupplier }: Props) {
     event.preventDefault();
     setError("");
 
-    // Demo draft that exists only in the browser: saved in the browser as before.
-    if (!savesToApi) {
-      const saveError = saveDraftPurchase(purchase, session?.name);
-      if (saveError) return setError(saveError);
-
-      if (receiveNow) {
-        const receiveError = receivePurchase(purchase.id, session?.name ?? "Unknown");
-        if (receiveError) return setError(receiveError);
-      }
-
-      router.push(`/dashboard/purchases?view=details&id=${encodeURIComponent(purchase.id)}`);
-      return;
-    }
-
-    // Same checks and messages as before; the API checks everything again.
+    // Quick checks before sending; the API checks everything again.
     const checkError = validatePurchase(purchase, purchases);
     if (checkError) return setError(checkError);
+    const fileError = invoiceFile && checkFile(invoiceFile, "purchases");
+    if (fileError) return setError(fileError);
+
+    // The invoice file is uploaded first; the purchase is then saved with its path.
+    let attachmentUrl = invoiceUrl;
+    if (invoiceFile) {
+      try {
+        attachmentUrl = (await uploadFile({ area: "purchases", file: invoiceFile }).unwrap()).url;
+        setInvoiceUrl(attachmentUrl);
+        setInvoiceFile(null);
+      } catch (uploadError) {
+        return setError(getApiErrorMessage(uploadError));
+      }
+    }
 
     const body: PurchaseInput = {
       supplierId: purchase.supplierId,
@@ -203,8 +203,11 @@ function PurchaseForm({ purchaseId, supplierId: presetSupplier }: Props) {
       discount: purchase.discount,
       additionalCosts: purchase.additionalCosts,
       paidAmount: purchase.paidAmount,
+      paymentMethod: purchase.paymentMethod,
       // "" clears the notes of a draft.
       notes: notes.trim(),
+      // "" removes the file from a draft.
+      invoiceAttachmentUrl: attachmentUrl,
     };
 
     let draftSaved = false;
@@ -216,14 +219,7 @@ function PurchaseForm({ purchaseId, supplierId: presetSupplier }: Props) {
       setSavedId(saved.id);
       draftSaved = true;
 
-      if (existing) {
-        logAudit(session?.name ?? "Unknown", "Purchase edited", `${saved.purchaseNumber}: total ${formatPurchaseCurrency(saved.total)}`);
-      }
-
-      if (receiveNow) {
-        const received = await receiveOnApi(saved.id).unwrap();
-        logAudit(session?.name ?? "Unknown", "Purchase received", `${received.purchaseNumber}: ${received.items.length} batches added to stock`);
-      }
+      if (receiveNow) await receiveOnApi(saved.id).unwrap();
 
       router.push(`/dashboard/purchases?view=details&id=${encodeURIComponent(saved.id)}`);
     } catch (saveError) {
@@ -261,8 +257,6 @@ function PurchaseForm({ purchaseId, supplierId: presetSupplier }: Props) {
                 <option value="">Select supplier</option>
                 {suppliers
                   .filter((supplier) => supplier.status === "Active" || supplier.id === supplierId)
-                  // A purchase saved in the database needs a supplier saved in the database.
-                  .filter((supplier) => !savesToApi || supplierApiIds.has(supplier.id))
                   .map((supplier) => (
                     <option key={supplier.id} value={supplier.id}>{supplier.name}</option>
                   ))}
@@ -279,6 +273,26 @@ function PurchaseForm({ purchaseId, supplierId: presetSupplier }: Props) {
               <span className="block">Invoice date *</span>
               <input required type="date" max={todayISO()} value={invoiceDate} onChange={(e) => setInvoiceDate(e.target.value)} className={inputClass} />
             </label>
+            <div className="space-y-2 text-xs font-semibold text-[#667368] md:col-span-3">
+              <span className="block">Invoice picture or PDF (optional)</span>
+              {invoiceUrl ? (
+                <span className="flex flex-wrap items-center gap-4">
+                  <FileLink path={invoiceUrl} label="View invoice file" />
+                  <button type="button" disabled={isSaving} onClick={() => setInvoiceUrl("")} className="text-xs font-semibold text-[#A34E45] hover:underline">
+                    Remove file
+                  </button>
+                </span>
+              ) : (
+                <input
+                  type="file"
+                  aria-label="Invoice picture or PDF"
+                  accept={acceptedTypes.purchases.join(",")}
+                  onChange={(e) => setInvoiceFile(e.target.files?.[0] ?? null)}
+                  className="block w-full text-xs"
+                />
+              )}
+              <span className="block font-normal text-[#718075]">JPG, PNG, WEBP or PDF, up to {MAX_FILE_MB} MB.</span>
+            </div>
           </div>
         </section>
 
@@ -370,7 +384,21 @@ function PurchaseForm({ purchaseId, supplierId: presetSupplier }: Props) {
               <span className="block font-medium">Paid now</span>
               <input type="number" min={0} step="0.01" value={paidAmount} onChange={(e) => setPaidAmount(e.target.value)} className={inputClass} />
             </label>
-            <label className="space-y-1 text-xs sm:col-span-3">
+            <label className="space-y-1 text-xs">
+              <span className="block font-medium">Paid by{Number(paidAmount) > 0 && " *"}</span>
+              <select
+                value={paymentMethod}
+                disabled={!(Number(paidAmount) > 0)}
+                onChange={(e) => setPaymentMethod(e.target.value as PurchasePaymentMethod | "")}
+                className={inputClass}
+              >
+                <option value="">Select method</option>
+                <option value="Cash">Cash</option>
+                <option value="Bank">Bank transfer</option>
+                <option value="Card">Card</option>
+              </select>
+            </label>
+            <label className="space-y-1 text-xs sm:col-span-2">
               <span className="block font-medium">Notes</span>
               <input value={notes} onChange={(e) => setNotes(e.target.value)} className={inputClass} />
             </label>

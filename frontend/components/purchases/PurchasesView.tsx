@@ -4,22 +4,19 @@ import Link from "next/link";
 import { useState } from "react";
 import { ArrowLeft, Pencil, PackageCheck, XCircle } from "lucide-react";
 
+import FileLink from "@/components/ui/FileLink";
 import StatusBadge from "@/components/ui/StatusBadge";
 import {
-  receivePurchase,
-  cancelPurchase,
   getPurchaseSubtotal,
   getPurchaseTotal,
   getPaymentStatus,
   formatPurchaseCurrency,
 } from "@/data/purchases/purchases";
 import { getBatchBalance } from "@/data/inventory/ledger";
-import { logAudit } from "@/data/audit-logs/auditLogs";
 import { formatDate } from "@/lib/format";
 import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
 import { useInventory } from "@/hooks/useInventory";
 import { useProducts } from "@/hooks/useProducts";
-import { useAuthSession } from "@/hooks/useAuthSession";
 import { usePurchaseList } from "@/hooks/usePurchaseList";
 import { useSupplierList } from "@/hooks/useSupplierList";
 import { useCancelPurchaseMutation, useReceivePurchaseMutation } from "@/redux/services/purchasesApi";
@@ -27,14 +24,13 @@ import { useCancelPurchaseMutation, useReceivePurchaseMutation } from "@/redux/s
 const statusTones = { Draft: "warning", Received: "success", Cancelled: "neutral" } as const;
 
 export default function PurchasesView({ purchaseId }: { purchaseId: string }) {
-  // Purchases and suppliers from the API (Modules 9 and 8), then the browser-saved demo records.
-  const { purchases, apiIds, isLoading } = usePurchaseList();
+  // Purchases and suppliers from the API (Modules 9 and 8).
+  const { purchases, isLoading } = usePurchaseList();
   const { suppliers } = useSupplierList();
   const [receiveOnApi, { isLoading: isReceiving }] = useReceivePurchaseMutation();
   const [cancelOnApi, { isLoading: isCancelling }] = useCancelPurchaseMutation();
   const inventory = useInventory();
   const products = useProducts();
-  const { session } = useAuthSession();
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
@@ -64,18 +60,9 @@ export default function PurchasesView({ purchaseId }: { purchaseId: string }) {
     setError("");
     setMessage("");
 
-    // Demo purchase that exists only in the browser: received in the browser as before.
-    if (!apiIds.has(purchaseId)) {
-      const result = receivePurchase(purchaseId, session?.name ?? "Unknown");
-      if (result) return setError(result);
-      setMessage("Stock received. Batches were created and stock was added to inventory.");
-      return;
-    }
-
-    // Saved in the database: the API creates the batches and the stock movements.
+    // The API creates the batches and the stock movements.
     try {
-      const received = await receiveOnApi(purchaseId).unwrap();
-      logAudit(session?.name ?? "Unknown", "Purchase received", `${received.purchaseNumber}: ${received.items.length} batches added to stock`);
+      await receiveOnApi(purchaseId).unwrap();
       setMessage("Stock received. Batches were created and stock was added to inventory.");
     } catch (receiveError) {
       setError(getApiErrorMessage(receiveError));
@@ -86,17 +73,8 @@ export default function PurchasesView({ purchaseId }: { purchaseId: string }) {
     setError("");
     setMessage("");
 
-    // Demo purchase that exists only in the browser: cancelled in the browser as before.
-    if (!apiIds.has(purchaseId)) {
-      const result = cancelPurchase(purchaseId, session?.name ?? "Unknown");
-      if (result) return setError(result);
-      setMessage("Draft cancelled. No stock or payable was recorded.");
-      return;
-    }
-
     try {
-      const cancelled = await cancelOnApi({ id: purchaseId }).unwrap();
-      logAudit(session?.name ?? "Unknown", "Purchase cancelled", cancelled.purchaseNumber);
+      await cancelOnApi({ id: purchaseId }).unwrap();
       setMessage("Draft cancelled. No stock or payable was recorded.");
     } catch (cancelError) {
       setError(getApiErrorMessage(cancelError));
@@ -123,6 +101,11 @@ export default function PurchasesView({ purchaseId }: { purchaseId: string }) {
             · Invoice {purchase.supplierInvoice} · {formatDate(purchase.invoiceDate)}
             {purchase.receivedDate && ` · Received ${formatDate(purchase.receivedDate)}`}
           </p>
+          {purchase.invoiceAttachmentUrl && (
+            <div className="mt-2">
+              <FileLink path={purchase.invoiceAttachmentUrl} label="View supplier invoice file" />
+            </div>
+          )}
         </div>
         <StatusBadge tone={statusTones[purchase.status]}>{purchase.status}</StatusBadge>
       </div>
@@ -202,7 +185,9 @@ export default function PurchasesView({ purchaseId }: { purchaseId: string }) {
           <div>Freight / other: + {formatPurchaseCurrency(purchase.additionalCosts)}</div>
           <div className="text-lg font-bold">Total: {formatPurchaseCurrency(total)}</div>
           <div>
-            Paid with invoice: {formatPurchaseCurrency(purchase.paidAmount)} ({getPaymentStatus(purchase)})
+            Paid with invoice: {formatPurchaseCurrency(purchase.paidAmount)}
+            {purchase.paymentMethod && ` by ${purchase.paymentMethod === "Bank" ? "bank transfer" : purchase.paymentMethod.toLowerCase()}`}{" "}
+            ({getPaymentStatus(purchase)})
           </div>
           {purchase.status === "Received" && (
             <div className="font-semibold text-[#A56811]">

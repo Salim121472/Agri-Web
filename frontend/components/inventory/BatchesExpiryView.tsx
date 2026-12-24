@@ -12,7 +12,6 @@ import StatusBadge from "@/components/ui/StatusBadge";
 import {
   getBatchRows,
   getFefoBatches,
-  EXPIRY_WARNING_DAYS,
   type BatchRow,
   type ExpiryStatus,
 } from "@/data/inventory/ledger";
@@ -91,7 +90,8 @@ export default function BatchesExpiryView() {
                 {purchase.purchaseNumber}
               </Link>
             ) : (
-              <p className="text-xs">Opening stock</p>
+              // Inventory Staff cannot open purchases, so they see only where the batch came from.
+              <p className="text-xs">{row.purchaseId ? "Purchase" : "Opening stock"}</p>
             )}
           </div>
         );
@@ -168,7 +168,7 @@ export default function BatchesExpiryView() {
         >
           <option value="All">All statuses</option>
           <option value="Safe">Safe</option>
-          <option value="Expiring">Expiring (≤ {EXPIRY_WARNING_DAYS} days)</option>
+          <option value="Expiring">Expiring (≤ {inventory.expiryWarningDays} days)</option>
           <option value="Expired">Expired</option>
         </select>
         <label className="flex items-center gap-2 text-xs text-[#58695D]">

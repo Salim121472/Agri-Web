@@ -3,10 +3,14 @@ import { useAuthSession } from "@/hooks/useAuthSession";
 import {
   useGetNotificationPreferencesQuery,
   useGetNotificationsQuery,
+  useGetUnreadCountQuery,
 } from "@/redux/services/notificationsApi";
 
 /** Same empty list every render while loading, so screens do not re-render for nothing. */
 const NO_NOTIFICATIONS: NotificationRecord[] = [];
+
+/** Orders and alerts come in at any time, so the bell checks every minute. */
+const CHECK_EVERY = 60_000;
 
 /**
  * Alerts and alert settings of the signed-in user (Module 18), from GET /api/notifications and
@@ -28,4 +32,13 @@ export function useNotifications() {
     isLoading: !inbox.data && !inbox.error,
     error: inbox.error ?? preferences.error,
   };
+}
+
+/** Number of unread alerts for the bell in the header (Module 18), from GET /api/notifications/unread-count. */
+export function useUnreadCount() {
+  const { status, session, can } = useAuthSession();
+  const canLoad = status === "signed-in" && session?.mfaEnabled === true && can("notifications.view");
+  const { data } = useGetUnreadCountQuery(undefined, { skip: !canLoad, pollingInterval: CHECK_EVERY });
+
+  return canLoad ? (data?.unreadCount ?? 0) : 0;
 }

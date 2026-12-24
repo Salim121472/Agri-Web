@@ -1,5 +1,5 @@
 import type { SupplierPayment, SupplierPaymentMethod } from "@/data/payments/supplierPayments";
-import type { CashClosure } from "@/data/payments/cashManagement";
+import type { CashClosure, CashTransaction } from "@/data/payments/cashManagement";
 
 /*
  * Module 13 API shapes (NestJS /api/supplier-payments and /api/cash).
@@ -37,6 +37,26 @@ export type ReverseSupplierPaymentRequest = { id: string; reason: string };
 
 /** GET /api/cash/closures — the same CashClosure shape the screens use. */
 export type ApiCashClosure = CashClosure;
+
+/** GET /api/cash?date= — one day: totals, the closing (when closed) and every money movement. */
+export type ApiCashDay = {
+  date: string;
+  /** Cash counted at the last closed day before this one. */
+  openingCash: number;
+  cashIn: number;
+  cashOut: number;
+  /** Opening cash + cash in − cash out. */
+  expectedTill: number;
+  cashSales: number;
+  bankReceipts: number;
+  cardReceipts: number;
+  creditCollections: number;
+  totalIn: number;
+  totalOut: number;
+  status: "Open" | "Closed";
+  closure: ApiCashClosure | null;
+  transactions: CashTransaction[];
+};
 
 /** POST /api/cash/closures */
 export type CloseCashDayRequest = { date: string; countedCash: number; notes?: string };

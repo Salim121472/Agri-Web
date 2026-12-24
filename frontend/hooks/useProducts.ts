@@ -6,6 +6,7 @@ import {
   MAX_ORDER_QUANTITY,
   type StorefrontProduct,
 } from "@/data/storefront/storefront";
+import { getImageUrl } from "@/data/files/files";
 import { getProductStock } from "@/data/inventory/ledger";
 import { useAuthSession } from "@/hooks/useAuthSession";
 import { useInventory } from "@/hooks/useInventory";
@@ -123,7 +124,13 @@ export function useProducts() {
         ? getProductStock(inventory, product.id).sellable + (sellable.get(product.id) ?? 0)
         : product.stock;
       const reserved = reservedUnits.get(product.id) ?? 0;
-      return { ...product, stock, reserved, available: Math.max(0, stock - reserved) };
+      return {
+        ...product,
+        imageUrl: getImageUrl(product.imageUrl),
+        stock,
+        reserved,
+        available: Math.max(0, stock - reserved),
+      };
     });
   }, [isStaff, staffProducts, publicProducts, publicStock, inventory, stockTotals, reservedRows]);
 }

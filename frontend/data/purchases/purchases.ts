@@ -1,19 +1,10 @@
-import { createLocalStore } from "@/lib/localStore";
-import { logAudit } from "@/data/audit-logs/auditLogs";
-import {
-  inventoryStore,
-  saveInventory,
-  isBatchNumberTaken,
-  todayISO,
-  type Batch,
-  type StockMovement,
-} from "@/data/inventory/ledger";
+import { todayISO } from "@/data/inventory/ledger";
 
 /*
  * Purchasing (Module 9).
- * A purchase starts as a Draft (no stock). Receiving it creates one batch per
- * line and a "Purchase" movement in the stock ledger, so stock, batches,
- * movement history and supplier payables all come from the same records.
+ * Purchases come from the database (GET /api/purchases). A purchase starts as a Draft (no stock).
+ * When it is received, the API creates one batch per line and a "Purchase" movement in the
+ * stock ledger, so stock, batches and supplier payables all come from the same records.
  */
 
 export type PurchaseStatus = "Draft" | "Received" | "Cancelled";
@@ -43,25 +34,15 @@ export type Purchase = {
   additionalCosts: number;
   /** Paid to the supplier when the invoice was recorded. Later payments are in Payments. */
   paidAmount: number;
-  /** How the amount paid on the invoice was paid (default Bank). */
+  /** How the amount paid on the invoice was paid. Empty when nothing was paid. */
   paymentMethod?: "Cash" | "Bank" | "Card";
-  /** Module 13 API: paid later for this invoice with supplier payments (reversed ones not counted). */
+  /** Paid later with supplier payments (Module 13) + approved supplier return credit (Module 14). */
   paidLater?: number;
   notes?: string;
+  /** Path of the uploaded supplier invoice (picture or PDF). */
+  invoiceAttachmentUrl?: string;
   receivedDate?: string;
 };
-
-/**
- * Browser-saved purchases. Empty: real purchases come from the database (GET /api/purchases, Module 9).
- * The demo purchases were removed.
- */
-const initialPurchases: Purchase[] = [];
-
-export const purchaseStore = createLocalStore<Purchase[]>(
-  "agribusiness-demo-purchases-v3",
-  initialPurchases,
-  Array.isArray
-);
 
 export function formatPurchaseCurrency(amount: number) {
   return `Rs. ${amount.toLocaleString("en-PK", { maximumFractionDigits: 2 })}`;
@@ -81,21 +62,18 @@ export function getPurchaseTotal(
   return getPurchaseSubtotal(purchase) - purchase.discount + purchase.additionalCosts;
 }
 
-/** Paid on the invoice + paid later for it with supplier payments (Module 13). */
+/** Still owed on this invoice. A draft or cancelled purchase owes nothing. */
+export function getBalanceDue(purchase: Purchase) {
+  if (purchase.status !== "Received") return 0;
+  return Math.max(0, getPurchaseTotal(purchase) - purchase.paidAmount - (purchase.paidLater ?? 0));
+}
+
+/** Paid on the invoice + paid later for it (see paidLater). */
 export function getPaymentStatus(purchase: Purchase): PaymentStatus {
   const total = getPurchaseTotal(purchase);
   const paid = purchase.paidAmount + (purchase.paidLater ?? 0);
   if (paid <= 0) return "Unpaid";
   return paid >= total ? "Paid" : "Partial";
-}
-
-export function nextPurchaseNumber(purchases: Purchase[]) {
-  const last = purchases.reduce((max, item) => {
-    const value = Number(item.purchaseNumber.replace(/\D/g, ""));
-    return Number.isFinite(value) ? Math.max(max, value) : max;
-  }, 0);
-
-  return `PUR-${String(last + 1).padStart(6, "0")}`;
 }
 
 /** Checks a purchase before it is saved or received. Returns an error message or null. */
@@ -115,7 +93,6 @@ export function validatePurchase(purchase: Purchase, purchases: Purchase[]): str
 
   if (purchase.items.length === 0) return "Add at least one product.";
 
-  const inventory = inventoryStore.load();
   const seen = new Set<string>();
 
   for (const [index, item] of purchase.items.entries()) {
@@ -140,10 +117,6 @@ export function validatePurchase(purchase: Purchase, purchases: Purchase[]): str
     const key = `${item.productId}|${item.batchNumber.trim().toLowerCase()}`;
     if (seen.has(key)) return `${line}: the same batch is entered twice.`;
     seen.add(key);
-
-    if (purchase.status === "Draft" && isBatchNumberTaken(inventory, item.productId, item.batchNumber)) {
-      return `${line}: batch ${item.batchNumber} already exists for this product.`;
-    }
   }
 
   const total = getPurchaseTotal(purchase);
@@ -154,101 +127,9 @@ export function validatePurchase(purchase: Purchase, purchases: Purchase[]): str
   if (purchase.paidAmount < 0 || purchase.paidAmount > total) {
     return "Amount paid must be between zero and the invoice total.";
   }
-
-  return null;
-}
-
-/** Saves a new or edited draft. */
-export function saveDraftPurchase(purchase: Purchase, recordedBy?: string): string | null {
-  const purchases = purchaseStore.load();
-  const error = validatePurchase(purchase, purchases);
-  if (error) return error;
-
-  const exists = purchases.some((item) => item.id === purchase.id);
-  if (exists && purchases.find((item) => item.id === purchase.id)?.status !== "Draft") {
-    return "Only draft purchases can be edited.";
+  if (purchase.paidAmount > 0 && !purchase.paymentMethod) {
+    return "Select how the amount was paid: cash, bank transfer or card.";
   }
 
-  purchaseStore.save(
-    exists
-      ? purchases.map((item) => (item.id === purchase.id ? purchase : item))
-      : [purchase, ...purchases]
-  );
-
-  if (exists) {
-    logAudit(recordedBy ?? "Unknown", "Purchase edited", `${purchase.purchaseNumber}: total ${formatPurchaseCurrency(getPurchaseTotal(purchase))}`);
-  }
-
-  return null;
-}
-
-/** Receives a draft: creates batches and Purchase movements in the stock ledger. */
-export function receivePurchase(purchaseId: string, recordedBy: string): string | null {
-  const purchases = purchaseStore.load();
-  const purchase = purchases.find((item) => item.id === purchaseId);
-
-  if (!purchase) return "Purchase not found.";
-  if (purchase.status !== "Draft") return "Only draft purchases can be received.";
-
-  const error = validatePurchase(purchase, purchases);
-  if (error) return error;
-
-  const inventory = inventoryStore.load();
-  const date = todayISO();
-
-  const batches: Batch[] = purchase.items.map((item) => ({
-    id: crypto.randomUUID(),
-    productId: item.productId,
-    batchNumber: item.batchNumber.trim(),
-    supplierId: purchase.supplierId,
-    purchaseId: purchase.id,
-    manufacturingDate: item.manufacturingDate,
-    expiryDate: item.expiryDate,
-    receivedDate: date,
-    unitCost: item.unitCost,
-  }));
-
-  const movements: StockMovement[] = purchase.items.map((item, index) => ({
-    id: crypto.randomUUID(),
-    date,
-    productId: item.productId,
-    batchId: batches[index].id,
-    type: "Purchase",
-    quantity: item.quantity,
-    reference: purchase.purchaseNumber,
-    recordedBy,
-  }));
-
-  saveInventory({
-    batches: [...inventory.batches, ...batches],
-    movements: [...inventory.movements, ...movements],
-  });
-
-  purchaseStore.save(
-    purchases.map((item) =>
-      item.id === purchase.id
-        ? { ...item, status: "Received", receivedDate: date }
-        : item
-    )
-  );
-
-  logAudit(recordedBy, "Purchase received", `${purchase.purchaseNumber}: ${purchase.items.length} batches added to stock`);
-  return null;
-}
-
-/** Drafts can be cancelled; received purchases need a supplier return instead. */
-export function cancelPurchase(purchaseId: string, recordedBy = "Unknown"): string | null {
-  const purchases = purchaseStore.load();
-  const purchase = purchases.find((item) => item.id === purchaseId);
-
-  if (!purchase || purchase.status !== "Draft") return "Only draft purchases can be cancelled.";
-
-  purchaseStore.save(
-    purchases.map((item) =>
-      item.id === purchaseId ? { ...item, status: "Cancelled" } : item
-    )
-  );
-
-  logAudit(recordedBy, "Purchase cancelled", purchase.purchaseNumber);
   return null;
 }

@@ -1,8 +1,6 @@
-import { createLocalStore } from "@/lib/localStore";
-import { logAudit } from "@/data/audit-logs/auditLogs";
-
 /*
  * Stock ledger (Modules 6 & 7).
+ * Batches and movements come from the database (GET /api/batches and GET /api/inventory/movements).
  * Stock is never typed in directly: every change is a movement on a batch.
  * Batch balance = sum of its movements. Product stock = balance of its
  * non-expired batches. Sales use FEFO: earliest-expiring sellable batch first.
@@ -61,29 +59,12 @@ export type StockMovement = {
 export type InventoryStore = {
   batches: Batch[];
   movements: StockMovement[];
+  /** Batches within this many days of expiry are "Expiring": the longest expiry alert window in Settings. */
+  expiryWarningDays?: number;
 };
 
-/** Batches within this many days of expiry are "Expiring". */
+/** Used until the settings have loaded. */
 export const EXPIRY_WARNING_DAYS = 60;
-
-/**
- * Browser-saved stock ledger. Empty: real batches and stock movements come from the database
- * (GET /api/batches, Module 6 and GET /api/inventory/movements, Module 7).
- * The demo batches and opening stock were removed.
- */
-const seedBatches: Batch[] = [];
-
-const seedMovements: StockMovement[] = [];
-
-export const inventoryStore = createLocalStore<InventoryStore>(
-  "agribusiness-demo-inventory-v2",
-  { batches: seedBatches, movements: seedMovements },
-  (value) =>
-    typeof value === "object" &&
-    value !== null &&
-    Array.isArray((value as InventoryStore).batches) &&
-    Array.isArray((value as InventoryStore).movements)
-);
 
 export function todayISO() {
   const now = new Date();
@@ -99,10 +80,10 @@ export function getDaysToExpiry(expiryDate: string) {
   );
 }
 
-export function getExpiryStatus(expiryDate: string): ExpiryStatus {
+export function getExpiryStatus(expiryDate: string, warningDays = EXPIRY_WARNING_DAYS): ExpiryStatus {
   const days = getDaysToExpiry(expiryDate);
   if (days < 0) return "Expired";
-  if (days <= EXPIRY_WARNING_DAYS) return "Expiring";
+  if (days <= warningDays) return "Expiring";
   return "Safe";
 }
 
@@ -125,7 +106,7 @@ export function getBatchRows(store: InventoryStore, productId?: string): BatchRo
     .map((batch) => ({
       ...batch,
       balance: getBatchBalance(batch.id, store.movements),
-      status: getExpiryStatus(batch.expiryDate),
+      status: getExpiryStatus(batch.expiryDate, store.expiryWarningDays),
       daysToExpiry: getDaysToExpiry(batch.expiryDate),
     }))
     .sort((a, b) => a.expiryDate.localeCompare(b.expiryDate));
@@ -186,44 +167,6 @@ export function getMovementRows(store: InventoryStore, productId?: string): Move
   return rows.reverse();
 }
 
-export type FefoAllocation = { batchId: string; batchNumber: string; quantity: number; unitCost: number };
-
-/**
- * Splits a sale quantity across batches in FEFO order (earliest expiry first).
- * Expired batches are never used. Returns null when there is not enough sellable stock.
- */
-export function allocateFefo(
-  store: InventoryStore,
-  productId: string,
-  quantity: number
-): FefoAllocation[] | null {
-  let remaining = quantity;
-  const allocations: FefoAllocation[] = [];
-
-  for (const batch of getFefoBatches(store, productId)) {
-    if (remaining <= 0) break;
-    const take = Math.min(batch.balance, remaining);
-    allocations.push({ batchId: batch.id, batchNumber: batch.batchNumber, quantity: take, unitCost: batch.unitCost });
-    remaining -= take;
-  }
-
-  return remaining > 0 ? null : allocations;
-}
-
-export function saveInventory(store: InventoryStore) {
-  inventoryStore.save(store);
-}
-
-function nextReference(prefix: string, movements: StockMovement[]) {
-  const count = new Set(
-    movements
-      .filter((movement) => movement.reference.startsWith(prefix))
-      .map((movement) => movement.reference)
-  ).size;
-
-  return `${prefix}${String(count + 1).padStart(4, "0")}`;
-}
-
 /** Batch numbers must be unique per product. */
 export function isBatchNumberTaken(
   store: InventoryStore,
@@ -235,128 +178,4 @@ export function isBatchNumberTaken(
       batch.productId === productId &&
       batch.batchNumber.toLowerCase() === batchNumber.trim().toLowerCase()
   );
-}
-
-export type AdjustmentInput = {
-  batchId: string;
-  type: AdjustmentType;
-  /** Signed change: negative removes stock. */
-  quantity: number;
-  reason: string;
-  recordedBy: string;
-};
-
-/** Records a stock adjustment as a ledger movement. Returns an error message or the reference. */
-export function recordAdjustment(input: AdjustmentInput): { error: string } | { reference: string } {
-  const store = inventoryStore.load();
-  const batch = store.batches.find((item) => item.id === input.batchId);
-
-  if (!batch) return { error: "Select a valid batch." };
-  if (!Number.isInteger(input.quantity) || input.quantity === 0) {
-    return { error: "Enter a whole quantity that is not zero." };
-  }
-  if (input.type !== "Stock count correction" && input.type !== "Other" && input.quantity > 0) {
-    return { error: `${input.type} stock can only be removed, not added.` };
-  }
-  if (input.reason.trim().length < 5) {
-    return { error: "Please enter a clear reason (at least 5 characters)." };
-  }
-
-  const balance = getBatchBalance(batch.id, store.movements);
-  if (balance + input.quantity < 0) {
-    return { error: `This batch only has ${balance} units. Stock cannot go below zero.` };
-  }
-
-  const reference = nextReference("ADJ-", store.movements);
-
-  saveInventory({
-    ...store,
-    movements: [
-      ...store.movements,
-      {
-        id: crypto.randomUUID(),
-        date: todayISO(),
-        productId: batch.productId,
-        batchId: batch.id,
-        type: input.type,
-        quantity: input.quantity,
-        reference,
-        reason: input.reason.trim(),
-        recordedBy: input.recordedBy,
-      },
-    ],
-  });
-
-  logAudit(
-    input.recordedBy,
-    "Stock adjustment",
-    `${reference} ${input.type}: batch ${batch.batchNumber} ${balance} → ${balance + input.quantity} (${input.reason.trim()})`
-  );
-
-  return { reference };
-}
-
-export type OpeningBatchInput = {
-  productId: string;
-  supplierId: string | null;
-  batchNumber: string;
-  manufacturingDate?: string;
-  expiryDate: string;
-  quantity: number;
-  unitCost: number;
-  recordedBy: string;
-};
-
-/** Opening stock for setup (stock that was already in the shop before the system). */
-export function addOpeningBatch(input: OpeningBatchInput): { error: string } | { reference: string } {
-  const store = inventoryStore.load();
-
-  if (!input.productId) return { error: "Select a product." };
-  if (!input.batchNumber.trim()) return { error: "Enter the batch number." };
-  if (isBatchNumberTaken(store, input.productId, input.batchNumber)) {
-    return { error: "This product already has a batch with that number." };
-  }
-  if (!input.expiryDate) return { error: "Enter the expiry date." };
-  if (input.manufacturingDate && input.expiryDate <= input.manufacturingDate) {
-    return { error: "Expiry date must be after the manufacturing date." };
-  }
-  if (!Number.isInteger(input.quantity) || input.quantity <= 0) {
-    return { error: "Quantity must be a whole number above zero." };
-  }
-  if (!Number.isFinite(input.unitCost) || input.unitCost < 0) {
-    return { error: "Enter a valid unit cost." };
-  }
-
-  const batch: Batch = {
-    id: crypto.randomUUID(),
-    productId: input.productId,
-    batchNumber: input.batchNumber.trim(),
-    supplierId: input.supplierId,
-    purchaseId: null,
-    manufacturingDate: input.manufacturingDate || undefined,
-    expiryDate: input.expiryDate,
-    receivedDate: todayISO(),
-    unitCost: input.unitCost,
-  };
-
-  const reference = nextReference("OPEN-", store.movements);
-
-  saveInventory({
-    batches: [...store.batches, batch],
-    movements: [
-      ...store.movements,
-      {
-        id: crypto.randomUUID(),
-        date: todayISO(),
-        productId: batch.productId,
-        batchId: batch.id,
-        type: "Opening stock",
-        quantity: input.quantity,
-        reference,
-        recordedBy: input.recordedBy,
-      },
-    ],
-  });
-
-  return { reference };
 }

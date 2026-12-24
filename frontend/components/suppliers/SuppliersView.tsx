@@ -14,6 +14,8 @@ import { useAuthSession } from "@/hooks/useAuthSession";
 export default function SuppliersView() {
   const suppliers = useSuppliers();
   const { can } = useAuthSession();
+  // Purchase totals and payables are financial data: hidden from Inventory Staff.
+  const canSeeMoney = can("payments.view");
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("All");
 
@@ -38,7 +40,11 @@ export default function SuppliersView() {
         eyebrow="Supplier Management"
         icon={Truck}
         title="Suppliers"
-        description="Contacts, purchase history, products supplied and what the shop owes each supplier."
+        description={
+          canSeeMoney
+            ? "Contacts, purchase history, products supplied and what the shop owes each supplier."
+            : "Supplier contacts and the products they supply."
+        }
         actions={
           can("purchases.view") && (
             <Link
@@ -55,7 +61,7 @@ export default function SuppliersView() {
         {[
           { label: "Suppliers", value: String(suppliers.length) },
           { label: "Active", value: String(suppliers.filter((item) => item.status === "Active").length) },
-          { label: "Total payable", value: formatSupplierCurrency(totalPayable) },
+          ...(canSeeMoney ? [{ label: "Total payable", value: formatSupplierCurrency(totalPayable) }] : []),
         ].map((card) => (
           <section key={card.label} className="rounded-xl border border-[#DCE4DC] bg-white p-5">
             <p className="text-xs font-semibold text-[#718075]">{card.label}</p>
@@ -85,7 +91,7 @@ export default function SuppliersView() {
           <option value="All">All suppliers</option>
           <option value="Active">Active</option>
           <option value="Inactive">Inactive</option>
-          <option value="Payable due">Payable due</option>
+          {canSeeMoney && <option value="Payable due">Payable due</option>}
         </select>
       </div>
 
@@ -93,7 +99,14 @@ export default function SuppliersView() {
         <table className="w-full min-w-[860px] text-left text-sm">
           <thead className="bg-[#F2F0EC]">
             <tr>
-              {["Supplier", "Phone", "Products supplied", "Total purchases", "Payable", "Last purchase", "Status"].map((heading) => (
+              {[
+                "Supplier",
+                "Phone",
+                "Products supplied",
+                ...(canSeeMoney ? ["Total purchases", "Payable"] : []),
+                "Last purchase",
+                "Status",
+              ].map((heading) => (
                 <th key={heading} className="px-5 py-4 text-xs font-bold uppercase tracking-wide text-[#44554A]">
                   {heading}
                 </th>
@@ -113,10 +126,14 @@ export default function SuppliersView() {
                 </td>
                 <td className="px-5 py-4 text-[#58695D]">{supplier.phone}</td>
                 <td className="px-5 py-4">{supplier.productIds.length}</td>
-                <td className="px-5 py-4 font-semibold">{formatSupplierCurrency(supplier.totalPurchases)}</td>
-                <td className={`px-5 py-4 font-semibold ${supplier.payable > 0 ? "text-[#A56811]" : "text-[#287B4B]"}`}>
-                  {formatSupplierCurrency(supplier.payable)}
-                </td>
+                {canSeeMoney && (
+                  <>
+                    <td className="px-5 py-4 font-semibold">{formatSupplierCurrency(supplier.totalPurchases)}</td>
+                    <td className={`px-5 py-4 font-semibold ${supplier.payable > 0 ? "text-[#A56811]" : "text-[#287B4B]"}`}>
+                      {formatSupplierCurrency(supplier.payable)}
+                    </td>
+                  </>
+                )}
                 <td className="px-5 py-4 text-[#58695D]">
                   {supplier.lastPurchase ? formatDate(supplier.lastPurchase) : "—"}
                 </td>
@@ -125,7 +142,7 @@ export default function SuppliersView() {
                     <StatusBadge tone={supplier.status === "Active" ? "success" : "neutral"}>
                       {supplier.status}
                     </StatusBadge>
-                    {supplier.payable > 0 && <StatusBadge tone="warning">Payable due</StatusBadge>}
+                    {canSeeMoney && supplier.payable > 0 && <StatusBadge tone="warning">Payable due</StatusBadge>}
                   </div>
                 </td>
               </tr>
@@ -133,7 +150,7 @@ export default function SuppliersView() {
 
             {rows.length === 0 && (
               <tr>
-                <td colSpan={7} className="py-12 text-center text-sm text-[#718075]">
+                <td colSpan={canSeeMoney ? 7 : 5} className="py-12 text-center text-sm text-[#718075]">
                   No suppliers found.
                 </td>
               </tr>
@@ -142,9 +159,11 @@ export default function SuppliersView() {
         </table>
       </div>
 
-      <p className="text-center text-xs text-[#919D92]">
-        Totals and payables are calculated from received purchases and supplier payments.
-      </p>
+      {canSeeMoney && (
+        <p className="text-center text-xs text-[#919D92]">
+          Totals and payables are calculated from received purchases and supplier payments.
+        </p>
+      )}
     </div>
   );
 }

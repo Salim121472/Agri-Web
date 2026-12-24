@@ -6,11 +6,7 @@ import { useRouter } from "next/navigation";
 import { Truck } from "lucide-react";
 
 import PageHeader from "@/components/ui/PageHeader";
-import {
-  supplierStore,
-  type Supplier,
-  type SupplierStatus,
-} from "@/data/suppliers/suppliers";
+import type { SupplierStatus } from "@/data/suppliers/suppliers";
 import { useSupplierList } from "@/hooks/useSupplierList";
 import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
 import { useCreateSupplierMutation, useUpdateSupplierMutation } from "@/redux/services/suppliersApi";
@@ -25,17 +21,17 @@ type Props = {
 
 /**
  * Add / edit supplier. New suppliers are saved with POST /api/suppliers (Module 8),
- * suppliers in the database are edited with PATCH /api/suppliers/:id. Demo suppliers
- * that exist only in the browser are still edited in the browser.
+ * existing ones with PATCH /api/suppliers/:id.
  */
 export default function AddSupplierView({ supplierId }: Props) {
   const router = useRouter();
-  const { suppliers, apiIds, isLoading } = useSupplierList();
+  const { suppliers, isLoading } = useSupplierList();
   const existing = suppliers.find((supplier) => supplier.id === supplierId);
   const [createSupplier, { isLoading: creating }] = useCreateSupplierMutation();
   const [updateSupplier, { isLoading: updating }] = useUpdateSupplierMutation();
 
   const [name, setName] = useState(existing?.name ?? "");
+  const [company, setCompany] = useState(existing?.company ?? "");
   const [phone, setPhone] = useState(existing?.phone ?? "");
   const [whatsapp, setWhatsapp] = useState(existing?.whatsapp ?? "");
   const [email, setEmail] = useState(existing?.email ?? "");
@@ -49,6 +45,7 @@ export default function AddSupplierView({ supplierId }: Props) {
   if (existing && filledFor !== existing.id) {
     setFilledFor(existing.id);
     setName(existing.name);
+    setCompany(existing.company ?? "");
     setPhone(existing.phone);
     setWhatsapp(existing.whatsapp ?? "");
     setEmail(existing.email ?? "");
@@ -100,34 +97,16 @@ export default function AddSupplierView({ supplierId }: Props) {
       return setError("A supplier with this name already exists.");
     }
 
-    const saved: Supplier = {
-      id: existing?.id ?? crypto.randomUUID(),
+    // "" clears company, WhatsApp, email or address in the database.
+    const body = {
       name: cleanName,
+      company: company.trim(),
       phone: phone.trim(),
-      whatsapp: whatsapp.trim() || undefined,
-      email: email.trim().toLowerCase() || undefined,
-      address: address.trim() || undefined,
+      whatsapp: whatsapp.trim(),
+      email: email.trim().toLowerCase(),
+      address: address.trim(),
       openingPayable: payable,
       status,
-    };
-
-    // Demo supplier that exists only in the browser: edited in the browser as before.
-    if (existing && !apiIds.has(existing.id)) {
-      const local = supplierStore.load();
-      supplierStore.save(local.map((supplier) => (supplier.id === saved.id ? saved : supplier)));
-      router.push(`/dashboard/suppliers?view=details&id=${encodeURIComponent(saved.id)}`);
-      return;
-    }
-
-    // "" clears WhatsApp, email or address in the database.
-    const body = {
-      name: saved.name,
-      phone: saved.phone,
-      whatsapp: saved.whatsapp ?? "",
-      email: saved.email ?? "",
-      address: saved.address ?? "",
-      openingPayable: saved.openingPayable,
-      status: saved.status,
     };
 
     try {
@@ -143,6 +122,7 @@ export default function AddSupplierView({ supplierId }: Props) {
 
   const fields = [
     { label: "Supplier name *", value: name, set: setName, placeholder: "ABC Agro Chemicals", type: "text" },
+    { label: "Company", value: company, set: setCompany, placeholder: "If different from the supplier name", type: "text" },
     { label: "Phone *", value: phone, set: setPhone, placeholder: "0300 1234567", type: "tel" },
     { label: "WhatsApp", value: whatsapp, set: setWhatsapp, placeholder: "0300 1234567", type: "tel" },
     { label: "Email", value: email, set: setEmail, placeholder: "sales@abcagro.pk", type: "email" },
@@ -177,7 +157,7 @@ export default function AddSupplierView({ supplierId }: Props) {
             </label>
           ))}
 
-          <label className="space-y-2 text-xs font-semibold text-[#667368] md:col-span-2">
+          <label className="space-y-2 text-xs font-semibold text-[#667368]">
             <span className="block">Address</span>
             <input value={address} onChange={(event) => setAddress(event.target.value)} placeholder="Industrial Area, Rawalpindi" className={inputClass} />
           </label>

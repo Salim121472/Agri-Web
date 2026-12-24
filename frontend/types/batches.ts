@@ -13,7 +13,7 @@ export type ApiBatch = {
   productPack: string;
   productSku: string;
   batchNumber: string;
-  /** Always null until Suppliers (Module 8) and Purchasing (Module 9) are connected. */
+  /** From the received purchase, or chosen for opening stock. Null = not known. */
   supplierId: string | null;
   purchaseId: string | null;
   /** YYYY-MM-DD, only when known. */
@@ -46,6 +46,8 @@ export type OpeningBatchRequest = {
   manufacturingDate?: string;
   expiryDate: string;
   quantity: number;
+  /** Who supplied this stock, leave out when not known. */
+  supplierId?: string;
   /** Only roles with "products.cost" may send it; others get the product's cost price. */
   unitCost?: number;
 };

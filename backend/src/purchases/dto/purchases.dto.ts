@@ -11,13 +11,11 @@ import {
   IsNumber,
   IsOptional,
   IsString,
-  IsUrl,
   IsUUID,
   Matches,
   Max,
   MaxLength,
   Min,
-  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 
@@ -43,6 +41,7 @@ export type PaymentStatusLabel = (typeof PAYMENT_STATUSES)[number];
 export const PAYMENT_METHODS = ['Cash', 'Bank', 'Card'] as const;
 export type PaymentMethodLabel = (typeof PAYMENT_METHODS)[number];
 
+const INVOICE_PATH = /^$|^\/files\/purchases\/[0-9a-f-]{36}\.(jpg|png|webp|pdf)$/;
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_AMOUNT = 99_999_999.99;
 const MAX_LINES = 100;
@@ -148,13 +147,11 @@ export class CreatePurchaseDto {
   @MaxLength(1000)
   notes?: string;
 
-  /** Link to the supplier invoice image or PDF. Empty = none. */
+  /** Path of the supplier invoice image or PDF, from POST /api/files/purchases. Empty = none. */
   @IsOptional()
   @Transform(trim)
   @IsString()
-  @ValidateIf((_object, value) => value !== '')
-  @IsUrl({ require_tld: false }, { message: 'Enter a valid invoice file link.' })
-  @MaxLength(1000)
+  @Matches(INVOICE_PATH, { message: 'Upload the invoice file first.' })
   invoiceAttachmentUrl?: string;
 }
 

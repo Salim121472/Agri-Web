@@ -6,31 +6,23 @@ import { Wallet } from "lucide-react";
 
 import PageHeader from "@/components/ui/PageHeader";
 import StatusBadge from "@/components/ui/StatusBadge";
-import {
-  calculateCashSummary,
-  formatCashCurrency,
-  getOpeningCash,
-} from "@/data/payments/cashManagement";
+import { formatCashCurrency } from "@/data/payments/cashManagement";
 import { todayISO } from "@/data/inventory/ledger";
 import { formatDate } from "@/lib/format";
-import { useCashTransactions } from "@/hooks/useBusinessData";
-import { useCashClosures } from "@/hooks/useCashClosures";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
+import { useCashDay } from "@/hooks/useCashClosures";
 
 export default function PaymentsCashView() {
-  const transactions = useCashTransactions();
-  // Closed days from the API (Module 13): opening cash comes from the last closed day.
-  const { closures } = useCashClosures();
   const [date, setDate] = useState(todayISO());
   const [method, setMethod] = useState("All");
   const [type, setType] = useState("All");
 
-  const opening = getOpeningCash(closures, date);
-  const summary = calculateCashSummary(transactions, date, opening);
-  const closed = closures.find((closure) => closure.date === date);
+  // GET /api/cash?date= (Module 13): the API adds up the day, opening cash comes from the last closed day.
+  const { day, error } = useCashDay(date);
+  const closed = day?.closure;
 
-  const rows = transactions.filter(
+  const rows = (day?.transactions ?? []).filter(
     (item) =>
-      item.date === date &&
       (method === "All" || item.method === method) &&
       (type === "All" || item.type === type)
   );
@@ -66,27 +58,28 @@ export default function PaymentsCashView() {
           Day{" "}
           <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="ml-2 h-10 rounded-lg border border-[#DCE4DC] px-3 text-sm" />
         </label>
-        {closed ? (
-          <StatusBadge tone="success">Day closed by {closed.closedBy}</StatusBadge>
-        ) : (
-          <StatusBadge tone="warning">Day open</StatusBadge>
-        )}
+        {day &&
+          (closed ? (
+            <StatusBadge tone="success">Day closed by {closed.closedBy}</StatusBadge>
+          ) : (
+            <StatusBadge tone="warning">Day open</StatusBadge>
+          ))}
       </div>
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         {[
-          ["Opening cash", opening],
-          ["Cash in", summary.cashIn],
-          ["Cash out", summary.cashOut],
-          ["Expected in till", summary.expectedTill],
-          ["Cash sales", summary.cashSales],
-          ["Bank receipts", summary.bankReceipts],
-          ["Card receipts", summary.cardReceipts],
-          ["Credit collections", summary.creditCollections],
+          ["Opening cash", day?.openingCash],
+          ["Cash in", day?.cashIn],
+          ["Cash out", day?.cashOut],
+          ["Expected in till", day?.expectedTill],
+          ["Cash sales", day?.cashSales],
+          ["Bank receipts", day?.bankReceipts],
+          ["Card receipts", day?.cardReceipts],
+          ["Credit collections", day?.creditCollections],
         ].map(([label, value]) => (
           <section key={label} className="rounded-xl border border-[#DCE4DC] bg-white p-4">
             <p className="text-xs font-semibold text-[#718075]">{label}</p>
-            <p className="mt-2 text-xl font-bold text-[#192B20]">{formatCashCurrency(Number(value))}</p>
+            <p className="mt-2 text-xl font-bold text-[#192B20]">{value === undefined ? "—" : formatCashCurrency(Number(value))}</p>
           </section>
         ))}
       </div>
@@ -128,7 +121,15 @@ export default function PaymentsCashView() {
               </tr>
             ))}
             {rows.length === 0 && (
-              <tr><td colSpan={7} className="py-12 text-center text-sm text-[#718075]">No money movements on {formatDate(date)}.</td></tr>
+              <tr><td colSpan={7} className="py-12 text-center text-sm text-[#718075]">
+                {error
+                  ? getApiErrorMessage(error)
+                  : !date
+                    ? "Choose a day."
+                    : day
+                      ? `No money movements on ${formatDate(date)}.`
+                      : "Loading money movements..."}
+              </td></tr>
             )}
           </tbody>
         </table>

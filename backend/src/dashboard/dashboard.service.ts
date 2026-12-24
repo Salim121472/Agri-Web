@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 
-import { BatchesService, EXPIRY_WARNING_DAYS } from '../batches/batches.service';
+import { BatchesService } from '../batches/batches.service';
 import type { AuthUser } from '../common/auth-user';
 import { CreditLedgerService } from '../credit-ledger/credit-ledger.service';
 import type { SalePaymentMethod, SaleStatus } from '../generated/prisma/enums';
@@ -53,7 +53,8 @@ export class DashboardService {
   private async stock(user: AuthUser) {
     const [low, expiry] = await Promise.all([
       this.inventory.lowStock(),
-      this.batches.expiryAlerts({ days: EXPIRY_WARNING_DAYS }, user),
+      // No days sent: the longest expiry alert window in Settings (Module 24) is used.
+      this.batches.expiryAlerts({}, user),
     ]);
     // Expired batches are counted apart: they cannot be sold any more.
     const expiring = expiry.batches.filter((batch) => batch.status === 'Expiring');

@@ -63,6 +63,15 @@ export type ApiSale = {
   shopName?: string | null;
 };
 
+/** GET /api/sales?search=&status=&limit= — all optional. The API searches the whole history. */
+export type SaleListQuery = {
+  /** Invoice number or customer name. */
+  search?: string;
+  status?: ApiSale["status"];
+  /** Newest first, at most this many (default 500, up to 5000). */
+  limit?: number;
+};
+
 /** POST /api/sales — complete a sale. Prices come from the products in the database. */
 export type SaleInput = {
   /** Empty = walk-in customer. Required for credit sales. */

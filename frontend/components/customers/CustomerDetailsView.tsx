@@ -6,15 +6,18 @@ import { ArrowLeft, Pencil, Users } from "lucide-react";
 import PageHeader from "@/components/ui/PageHeader";
 import StatusBadge from "@/components/ui/StatusBadge";
 import { formatCustomerCurrency } from "@/data/customers/customers";
-import { getSaleTotal } from "@/data/sales/sales";
 import { formatDate } from "@/lib/format";
 import { useCustomers } from "@/hooks/useBusinessData";
 import { useCustomerList } from "@/hooks/useCustomerList";
-import { useSaleList } from "@/hooks/useSaleList";
+import { useAuthSession } from "@/hooks/useAuthSession";
+import { useGetCustomerQuery } from "@/redux/services/customersApi";
 
 export default function CustomerDetailsView({ customerId }: { customerId: string }) {
   const customer = useCustomers().find((item) => item.id === customerId);
-  const sales = useSaleList().sales.filter((sale) => sale.customerId === customerId);
+  const { can } = useAuthSession();
+  // GET /api/customers/:id sends every sale of this customer, newest first.
+  const { currentData: details, isFetching } = useGetCustomerQuery(customerId, { skip: !customer });
+  const sales = details?.sales ?? [];
   const { isLoading } = useCustomerList();
 
   // Wait for the customer list from the API before saying "not found".
@@ -116,13 +119,18 @@ export default function CustomerDetailsView({ customerId }: { customerId: string
               {sales.map((sale) => (
                 <tr key={sale.id} className="border-t border-[#EEF1ED]">
                   <td className="px-4 py-4">
-                    <Link href={`/dashboard/pos?view=sales&id=${encodeURIComponent(sale.id)}`} className="font-semibold text-[#1E5A3B] hover:underline">
-                      {sale.invoiceNumber}
-                    </Link>
+                    {/* Roles without POS access (Accountant) cannot open the receipt. */}
+                    {can("pos.use") ? (
+                      <Link href={`/dashboard/pos?view=sales&id=${encodeURIComponent(sale.id)}`} className="font-semibold text-[#1E5A3B] hover:underline">
+                        {sale.invoiceNumber}
+                      </Link>
+                    ) : (
+                      <span className="font-semibold">{sale.invoiceNumber}</span>
+                    )}
                   </td>
                   <td className="px-4 py-4">{formatDate(sale.date)}</td>
-                  <td className="px-4 py-4">{sale.items.reduce((total, item) => total + item.quantity, 0)}</td>
-                  <td className="px-4 py-4 font-semibold">{formatCustomerCurrency(getSaleTotal(sale))}</td>
+                  <td className="px-4 py-4">{sale.itemCount}</td>
+                  <td className="px-4 py-4 font-semibold">{formatCustomerCurrency(sale.total)}</td>
                   <td className="px-4 py-4">{sale.paymentMethod}</td>
                   <td className="px-4 py-4">
                     <StatusBadge tone={sale.status === "Completed" ? "success" : "neutral"}>{sale.status}</StatusBadge>
@@ -130,7 +138,7 @@ export default function CustomerDetailsView({ customerId }: { customerId: string
                 </tr>
               ))}
               {sales.length === 0 && (
-                <tr><td colSpan={6} className="py-10 text-center text-sm text-[#718075]">No sales recorded for this customer yet.</td></tr>
+                <tr><td colSpan={6} className="py-10 text-center text-sm text-[#718075]">{isFetching ? "Loading purchase history..." : "No sales recorded for this customer yet."}</td></tr>
               )}
             </tbody>
           </table>

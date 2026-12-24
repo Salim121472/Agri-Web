@@ -10,11 +10,9 @@ import {
   formatSaleCurrency,
   type SalePaymentMethod,
 } from "@/data/sales/sales";
-import { getCustomerBalance } from "@/data/credit-ledger/creditLedger";
 import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
 import { useProducts } from "@/hooks/useProducts";
 import { useCustomerList } from "@/hooks/useCustomerList";
-import { useCreditEntries } from "@/hooks/useCreditEntries";
 import { useCreateSaleMutation } from "@/redux/services/salesApi";
 
 type CartLine = { productId: string; quantity: number };
@@ -25,10 +23,7 @@ const inputClass =
 export default function POSView() {
   const router = useRouter();
   const products = useProducts().filter((product) => product.isActive);
-  // Sales are saved in the database (Module 11), so only customers saved in the database (Module 10) can be chosen.
-  const { customers: customerList, apiIds: customerApiIds } = useCustomerList();
-  const customers = customerList.filter((customer) => customer.status === "Active" && customerApiIds.has(customer.id));
-  const creditEntries = useCreditEntries();
+  const customers = useCustomerList().customers.filter((customer) => customer.status === "Active");
   const [createSale, { isLoading: isSaving }] = useCreateSaleMutation();
 
   const [search, setSearch] = useState("");
@@ -56,7 +51,8 @@ export default function POSView() {
 
   const subtotal = lines.reduce((total, line) => total + line.quantity * line.product.price, 0);
   const total = Math.max(0, subtotal - (Number(discount) || 0));
-  const balance = customer ? getCustomerBalance(customer.id, creditEntries) : 0;
+  // What the customer owes now, calculated by the API from the whole credit ledger.
+  const balance = customer?.outstanding ?? 0;
 
   // Quantities can never go above available stock: non-expired, and not reserved for online orders.
   function addProduct(productId: string, amount = 1) {
@@ -68,7 +64,8 @@ export default function POSView() {
       const existing = current.find((line) => line.productId === productId);
       const quantity = (existing?.quantity ?? 0) + amount;
 
-      if (quantity > product.available) {
+      // Removing units is always allowed, also when the stock went down after they were added.
+      if (amount > 0 && quantity > product.available) {
         setError(
           product.reserved > 0
             ? `Only ${product.available} units of ${product.name} ${product.pack} available (${product.reserved} reserved for online orders).`
@@ -88,6 +85,9 @@ export default function POSView() {
   function handleScan(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const code = scan.trim().toLowerCase();
+    // Enter on an empty box: without this, a product that has no barcode would match.
+    if (!code) return;
+
     const product = products.find((item) => item.barcode.toLowerCase() === code || item.sku.toLowerCase() === code);
 
     if (!product) {
@@ -184,7 +184,11 @@ export default function POSView() {
                   min={1}
                   value={line.quantity}
                   aria-label={`Quantity of ${line.product.name}`}
-                  onChange={(e) => addProduct(line.productId, (Number(e.target.value) || 0) - line.quantity)}
+                  onChange={(e) => {
+                    // Whole units only. An emptied box keeps the line; the bin button removes it.
+                    const quantity = Math.floor(Number(e.target.value));
+                    if (quantity >= 1) addProduct(line.productId, quantity - line.quantity);
+                  }}
                   className="h-8 w-14 rounded border border-[#DCE4DC] text-center"
                 />
                 <button type="button" aria-label="Increase" onClick={() => addProduct(line.productId, 1)} className="rounded border border-[#DCE4DC] p-1"><Plus size={14} /></button>

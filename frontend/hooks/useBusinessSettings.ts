@@ -4,17 +4,6 @@ import { defaultBusinessSettings, type BusinessSettings } from "@/data/settings/
 import { useAuthSession } from "@/hooks/useAuthSession";
 import { useGetPublicSettingsQuery, useGetSettingsQuery } from "@/redux/services/settingsApi";
 
-/** Shown until the saved settings arrive. No contact details, so nobody sees a wrong phone number or address. */
-const LOADING_SETTINGS: BusinessSettings = {
-  ...defaultBusinessSettings,
-  nextInvoiceNumber: 1,
-  address: "",
-  phone: "",
-  whatsapp: "",
-  email: "",
-  businessHours: "",
-};
-
 /**
  * Current business settings (Module 24). Every screen that uses them re-renders when the Owner saves.
  * - Signed-in staff: all settings, from GET /api/settings.
@@ -30,7 +19,7 @@ export function useBusinessSettings(): BusinessSettings {
 
   return useMemo(
     () => ({
-      ...LOADING_SETTINGS,
+      ...defaultBusinessSettings,
       ...saved,
       // The homepage always has a text under its title.
       tagline: saved?.tagline || defaultBusinessSettings.tagline,

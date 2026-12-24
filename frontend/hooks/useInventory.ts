@@ -1,8 +1,9 @@
 import { useMemo } from "react";
 
-import { inventoryStore, type Batch, type InventoryStore, type StockMovement } from "@/data/inventory/ledger";
+import type { Batch, InventoryStore, StockMovement } from "@/data/inventory/ledger";
+import { getLongestExpiryWindow } from "@/data/settings/businessSettings";
 import { useAuthSession } from "@/hooks/useAuthSession";
-import { useLocalStore } from "@/hooks/useLocalStore";
+import { useBusinessSettings } from "@/hooks/useBusinessSettings";
 import { useGetBatchesQuery } from "@/redux/services/batchesApi";
 import { useGetMovementsQuery } from "@/redux/services/inventoryApi";
 import type { ApiBatch } from "@/types/batches";
@@ -16,32 +17,29 @@ const NO_MOVEMENTS: ApiMovement[] = [];
 const MOVEMENT_LIMIT = 5000;
 
 /**
- * Stock ledger (batches + movements). Re-renders when stock changes anywhere.
+ * Stock ledger (batches + movements) from the database, for roles with "inventory.view".
+ * Other roles get an empty ledger. Re-renders when stock changes anywhere.
  *
- * For roles with "inventory.view":
  * - Batches come from GET /api/batches (Module 6).
  * - Movements come from GET /api/inventory/movements (Module 7): opening stock,
- *   adjustments and, later, purchases, sales and returns, with reference, reason and user.
+ *   adjustments, purchases, sales and returns, with reference, reason and user.
  * - If a batch's movements do not add up to its balance yet (still loading, or more than
  *   MOVEMENT_LIMIT movements), one "earlier movements" row makes up the difference, so
  *   stock figures always match the API.
  *
- * The browser-saved ledger is still added on top, because Purchases, POS and Returns
- * still save their stock movements there until Modules 9, 11 and 14 are connected.
+ * `expiryWarningDays` is the longest expiry alert window in Settings (Module 24).
  */
 export function useInventory(): InventoryStore {
-  const local = useLocalStore(inventoryStore);
   const { status, session, can } = useAuthSession();
   const canLoad = status === "signed-in" && session?.mfaEnabled === true && can("inventory.view");
 
   const batchesQuery = useGetBatchesQuery(undefined, { skip: !canLoad });
   const movementsQuery = useGetMovementsQuery({ limit: MOVEMENT_LIMIT }, { skip: !canLoad });
-  const apiBatches = batchesQuery.data ?? NO_BATCHES;
-  const apiMovements = movementsQuery.data ?? NO_MOVEMENTS;
+  const apiBatches = canLoad ? (batchesQuery.data ?? NO_BATCHES) : NO_BATCHES;
+  const apiMovements = canLoad ? (movementsQuery.data ?? NO_MOVEMENTS) : NO_MOVEMENTS;
+  const expiryWarningDays = getLongestExpiryWindow(useBusinessSettings());
 
   return useMemo(() => {
-    if (apiBatches.length === 0) return local;
-
     const batches: Batch[] = apiBatches.map((batch) => ({
       id: batch.id,
       productId: batch.productId,
@@ -85,9 +83,6 @@ export function useInventory(): InventoryStore {
         reference: "—",
       }));
 
-    return {
-      batches: [...batches, ...local.batches],
-      movements: [...earlier, ...movements, ...local.movements],
-    };
-  }, [apiBatches, apiMovements, local]);
+    return { batches, movements: [...earlier, ...movements], expiryWarningDays };
+  }, [apiBatches, apiMovements, expiryWarningDays]);
 }

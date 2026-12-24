@@ -11,8 +11,6 @@ import {
   conditionLabels,
   formatReturnCurrency,
 } from "@/data/returns/returns";
-import { approveReturn, rejectReturn } from "@/data/returns/returnActions";
-import { logAudit } from "@/data/audit-logs/auditLogs";
 import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
 import { formatDate } from "@/lib/format";
 import { useReturnList } from "@/hooks/useReturnList";
@@ -20,12 +18,12 @@ import { useAuthSession } from "@/hooks/useAuthSession";
 import { useApproveReturnMutation, useRejectReturnMutation } from "@/redux/services/returnsApi";
 
 export default function ReturnDetailsView({ returnId }: { returnId: string }) {
-  // Returns from the API (Module 14), then the browser-saved demo returns.
-  const { returns, apiIds, isFetching } = useReturnList();
+  // Returns from the API (Module 14).
+  const { returns, isFetching } = useReturnList();
   const [approveOnApi, { isLoading: isApproving }] = useApproveReturnMutation();
   const [rejectOnApi, { isLoading: isRejecting }] = useRejectReturnMutation();
   const isSaving = isApproving || isRejecting;
-  const { session, can } = useAuthSession();
+  const { can } = useAuthSession();
   const [rejectReason, setRejectReason] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -51,7 +49,6 @@ export default function ReturnDetailsView({ returnId }: { returnId: string }) {
   }
 
   const isCustomerReturn = record.type === "Customer return";
-  const user = session?.name ?? "Unknown";
 
   const sourceHref = isCustomerReturn
     ? `/dashboard/pos?view=sales&id=${encodeURIComponent(record.sourceId)}`
@@ -108,42 +105,30 @@ export default function ReturnDetailsView({ returnId }: { returnId: string }) {
     ...(record.rejectedAt ? [{ label: "Rejected", value: `${formatDate(record.rejectedAt)} by ${record.rejectedBy} — ${record.rejectReason}` }] : []),
   ];
 
-  /** Database return: POST /api/returns/:id/approve. Demo return: approved in the browser as before. */
+  /** POST /api/returns/:id/approve — the API creates the stock and money entries. */
   async function handleApprove() {
     setError("");
 
-    if (apiIds.has(baseId)) {
-      try {
-        const saved = await approveOnApi(baseId).unwrap();
-        logAudit(user, "Return approved", `${saved.returnNumber} (${saved.type}) for ${saved.reference}: ${formatReturnCurrency(saved.value)} — ${saved.resolution}`);
-      } catch (approveError) {
-        return setError(getApiErrorMessage(approveError));
-      }
-    } else {
-      const result = approveReturn(baseId, user);
-      if (result) return setError(result);
+    try {
+      await approveOnApi(baseId).unwrap();
+      setMessage("Return approved. Stock and money entries were created.");
+    } catch (approveError) {
+      setError(getApiErrorMessage(approveError));
     }
-    setMessage("Return approved. Stock and money entries were created.");
   }
 
-  /** Database return: POST /api/returns/:id/reject. Demo return: rejected in the browser as before. */
+  /** POST /api/returns/:id/reject — nothing in stock or money changes. */
   async function handleReject() {
     setError("");
 
-    if (apiIds.has(baseId)) {
-      const reason = rejectReason.trim();
-      if (reason.length < 5) return setError("Please enter a clear rejection reason (at least 5 characters).");
-      try {
-        const saved = await rejectOnApi({ id: baseId, reason }).unwrap();
-        logAudit(user, "Return rejected", `${saved.returnNumber} for ${saved.reference}: ${reason}`);
-      } catch (rejectError) {
-        return setError(getApiErrorMessage(rejectError));
-      }
-    } else {
-      const result = rejectReturn(baseId, rejectReason, user);
-      if (result) return setError(result);
+    const reason = rejectReason.trim();
+    if (reason.length < 5) return setError("Please enter a clear rejection reason (at least 5 characters).");
+    try {
+      await rejectOnApi({ id: baseId, reason }).unwrap();
+      setMessage("Return rejected. Nothing in stock or money was changed.");
+    } catch (rejectError) {
+      setError(getApiErrorMessage(rejectError));
     }
-    setMessage("Return rejected. Nothing in stock or money was changed.");
   }
 
   return (

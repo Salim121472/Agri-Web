@@ -11,16 +11,20 @@ import {
   type ExpenseCategory,
   type ExpensePaymentMethod,
 } from "@/data/expenses/expenses";
+import { acceptedTypes, checkFile, MAX_FILE_MB } from "@/data/files/files";
 import { todayISO } from "@/data/inventory/ledger";
 import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
 import { useCreateExpenseMutation } from "@/redux/services/expensesApi";
+import { useUploadFileMutation } from "@/redux/services/filesApi";
 
 const inputClass =
   "h-11 w-full rounded-lg border border-[#DCE4DC] bg-white px-3 text-sm outline-none focus:border-[#1E5A3B]";
 
 export default function AddExpenseForm() {
   const router = useRouter();
-  const [createExpense, { isLoading: isSaving }] = useCreateExpenseMutation();
+  const [createExpense, { isLoading: isCreating }] = useCreateExpenseMutation();
+  const [uploadFile, { isLoading: isUploading }] = useUploadFileMutation();
+  const isSaving = isCreating || isUploading;
 
   const [date, setDate] = useState(todayISO());
   const [category, setCategory] = useState<ExpenseCategory>("Transport");
@@ -29,11 +33,14 @@ export default function AddExpenseForm() {
   const [paidVia, setPaidVia] = useState<ExpensePaymentMethod>("Cash");
   const [notes, setNotes] = useState("");
   const [receipt, setReceipt] = useState<File | null>(null);
+  /** Path of the uploaded receipt, so trying again after an error does not upload it twice. */
+  const [receiptUrl, setReceiptUrl] = useState("");
   const [error, setError] = useState("");
 
   /** POST /api/expenses: the API gives the reference and saves the signed-in user as "recorded by". */
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isSaving) return;
     setError("");
 
     const value = Number(amount);
@@ -41,7 +48,17 @@ export default function AddExpenseForm() {
     if (description.trim().length < 3) return setError("Please describe the expense.");
     if (!Number.isFinite(value) || value <= 0) return setError("Enter an amount greater than zero.");
 
+    const fileError = receipt && checkFile(receipt, "expenses");
+    if (fileError) return setError(fileError);
+
     try {
+      // The receipt is uploaded first; the expense is then saved with its path.
+      let uploadedUrl = receiptUrl;
+      if (receipt && !uploadedUrl) {
+        uploadedUrl = (await uploadFile({ area: "expenses", file: receipt }).unwrap()).url;
+        setReceiptUrl(uploadedUrl);
+      }
+
       await createExpense({
         date,
         category,
@@ -49,8 +66,8 @@ export default function AddExpenseForm() {
         amount: value,
         paidVia,
         notes: notes.trim() || undefined,
-        // Only the file name is saved for now. The file is uploaded once file storage is added.
         receiptName: receipt?.name,
+        receiptUrl: uploadedUrl || undefined,
       }).unwrap();
     } catch (saveError) {
       setError(getApiErrorMessage(saveError));
@@ -103,7 +120,16 @@ export default function AddExpenseForm() {
           </label>
           <label className="space-y-2 text-xs font-semibold text-[#667368]">
             <span className="block">Receipt (optional)</span>
-            <input type="file" accept="image/*,application/pdf" onChange={(e) => setReceipt(e.target.files?.[0] ?? null)} className="block w-full text-xs" />
+            <input
+              type="file"
+              accept={acceptedTypes.expenses.join(",")}
+              onChange={(e) => {
+                setReceipt(e.target.files?.[0] ?? null);
+                setReceiptUrl("");
+              }}
+              className="block w-full text-xs"
+            />
+            <span className="block font-normal text-[#718075]">JPG, PNG, WEBP or PDF, up to {MAX_FILE_MB} MB.</span>
           </label>
           <label className="space-y-2 text-xs font-semibold text-[#667368] md:col-span-2">
             <span className="block">Notes</span>

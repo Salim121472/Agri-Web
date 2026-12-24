@@ -7,9 +7,7 @@ import { Users } from "lucide-react";
 
 import PageHeader from "@/components/ui/PageHeader";
 import {
-  customerStore,
   normalizeCustomerPhone,
-  type Customer,
   type CustomerStatus,
 } from "@/data/customers/customers";
 import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
@@ -31,8 +29,8 @@ export default function AddCustomerView({ customerId }: { customerId?: string })
 
 function CustomerForm({ customerId }: { customerId?: string }) {
   const router = useRouter();
-  // Customers from the API (Module 10), then the browser-saved demo customers.
-  const { customers, apiIds } = useCustomerList();
+  // Customers from the API (Module 10).
+  const { customers } = useCustomerList();
   const [createCustomer, { isLoading: isCreating }] = useCreateCustomerMutation();
   const [updateCustomer, { isLoading: isUpdating }] = useUpdateCustomerMutation();
   const isSaving = isCreating || isUpdating;
@@ -78,36 +76,16 @@ function CustomerForm({ customerId }: { customerId?: string }) {
       return setError("Another customer already uses this phone number.");
     }
 
-    const saved: Customer = {
-      id: existing?.id ?? crypto.randomUUID(),
+    // "" clears email, address or notes in the database.
+    const body = {
       name: name.trim(),
       phone: phone.trim(),
-      email: email.trim().toLowerCase() || undefined,
       area: area.trim(),
-      address: address.trim() || undefined,
+      email: email.trim().toLowerCase(),
+      address: address.trim(),
       creditLimit: limit,
       status,
-      notes: notes.trim() || undefined,
-    };
-
-    // Demo customer that exists only in the browser: edited in the browser as before.
-    if (existing && !apiIds.has(existing.id)) {
-      const local = customerStore.load();
-      customerStore.save(local.map((customer) => (customer.id === saved.id ? saved : customer)));
-      router.push(`/dashboard/customers?view=details&id=${encodeURIComponent(saved.id)}`);
-      return;
-    }
-
-    // Saved in the database. "" clears email, address or notes.
-    const body = {
-      name: saved.name,
-      phone: saved.phone,
-      area: saved.area,
-      email: saved.email ?? "",
-      address: saved.address ?? "",
-      creditLimit: saved.creditLimit,
-      status: saved.status,
-      notes: saved.notes ?? "",
+      notes: notes.trim(),
     };
 
     try {

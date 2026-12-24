@@ -1,6 +1,10 @@
 import type { NotificationPreferences } from "@/data/notifications/notifications";
 import { authApi } from "@/redux/services/authApi";
-import type { NotificationInbox, UpdatePreferencesRequest } from "@/types/notifications";
+import type {
+  NotificationInbox,
+  NotificationUnreadCount,
+  UpdatePreferencesRequest,
+} from "@/types/notifications";
 
 /*
  * Module 18 — Notifications API (every role; which alerts are sent depends on the role).
@@ -9,18 +13,29 @@ import type { NotificationInbox, UpdatePreferencesRequest } from "@/types/notifi
  *
  * Tags: alerts are built from other records, so the inbox carries their tags. A sale, purchase,
  * payment, return or stock change saved on another page makes it load again. Marking alerts as
- * read, or saving preferences, reloads it too ("Notification").
+ * read, or saving preferences, reloads it too ("Notification"). The number on the bell carries the
+ * same tags, so it always matches the inbox.
  */
+const ALERT_TAGS = [
+  "Notification", "Sale", "Return", "Batch", "Inventory", "Product", "Customer", "CreditEntry", "Supplier", "SupplierPayment", "Purchase",
+] as const;
+
 export const notificationsApi = authApi
   .enhanceEndpoints({
-    addTagTypes: ["Notification", "NotificationPreference", "Sale", "Return", "Batch", "Inventory", "Product", "Customer", "CreditEntry", "Supplier", "SupplierPayment", "Purchase"],
+    addTagTypes: [...ALERT_TAGS, "NotificationPreference"],
   })
   .injectEndpoints({
     endpoints: (builder) => ({
       /** Current alerts of the signed-in user, newest first, with their read marks. */
       getNotifications: builder.query<NotificationInbox, void>({
         query: () => "/notifications",
-        providesTags: ["Notification", "Sale", "Return", "Batch", "Inventory", "Product", "Customer", "CreditEntry", "Supplier", "SupplierPayment", "Purchase"],
+        providesTags: [...ALERT_TAGS],
+      }),
+
+      /** Only the number of unread alerts, for the bell in the header. */
+      getUnreadCount: builder.query<NotificationUnreadCount, void>({
+        query: () => "/notifications/unread-count",
+        providesTags: [...ALERT_TAGS],
       }),
 
       markNotificationRead: builder.mutation<NotificationInbox, string>({
@@ -48,6 +63,7 @@ export const notificationsApi = authApi
 
 export const {
   useGetNotificationsQuery,
+  useGetUnreadCountQuery,
   useMarkNotificationReadMutation,
   useMarkAllNotificationsReadMutation,
   useGetNotificationPreferencesQuery,

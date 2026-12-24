@@ -14,6 +14,7 @@ import {
   formatReturnCurrency,
   type ReturnRecord,
 } from "@/data/returns/returns";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
 import { formatDate } from "@/lib/format";
 import { useReturnList } from "@/hooks/useReturnList";
 
@@ -36,8 +37,8 @@ const columns: TableColumn<ReturnRecord>[] = [
 ];
 
 export default function ReturnsView() {
-  // Returns from the API (Module 14), then the browser-saved demo returns.
-  const { returns } = useReturnList();
+  // Returns from the API (Module 14).
+  const { returns, isFetching, error } = useReturnList();
   const [search, setSearch] = useState("");
   const [type, setType] = useState("All");
   const [status, setStatus] = useState("All");
@@ -56,6 +57,8 @@ export default function ReturnsView() {
 
   // A return with several products has several rows ("<id>#2"…) but counts once.
   const pendingCount = returns.filter((record) => record.status === "Pending" && !record.id.includes("#")).length;
+
+  const emptyMessage = error ? getApiErrorMessage(error) : isFetching ? "Loading returns..." : "No returns found.";
 
   const filters = [
     { label: "Type", value: type, set: setType, options: returnKinds },
@@ -114,7 +117,7 @@ export default function ReturnsView() {
         {/* Mobile and tablet cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:hidden">
           {records.length === 0 && (
-            <p className="rounded-xl border border-[#E0E4DD] bg-white p-8 text-center text-sm text-[#79877C] sm:col-span-2">No returns found.</p>
+            <p className="rounded-xl border border-[#E0E4DD] bg-white p-8 text-center text-sm text-[#79877C] sm:col-span-2">{emptyMessage}</p>
           )}
           {records.map((record) => (
             <Link key={record.id} href={detailsHref(record)} className="rounded-2xl border border-[#E0E4DD] bg-white p-5 shadow-sm hover:border-[#BFD3C2]">
@@ -135,7 +138,7 @@ export default function ReturnsView() {
         </div>
 
         <div className="hidden lg:block">
-          <DataTable<ReturnRecord> rows={records} columns={columns} getRowKey={(record) => record.id} emptyMessage="No returns found." />
+          <DataTable<ReturnRecord> rows={records} columns={columns} getRowKey={(record) => record.id} emptyMessage={emptyMessage} />
         </div>
       </section>
     </div>

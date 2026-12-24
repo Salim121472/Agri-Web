@@ -9,19 +9,16 @@ import Link from "next/link";
 import { Plus, X } from "lucide-react";
 
 import { useSuppliers } from "@/hooks/useSuppliers";
-import { useSupplierList } from "@/hooks/useSupplierList";
 import { useSupplierPaymentList } from "@/hooks/useSupplierPaymentList";
-import { useLocalStore } from "@/hooks/useLocalStore";
-import { logAudit } from "@/data/audit-logs/auditLogs";
-import { useAuthSession } from "@/hooks/useAuthSession";
 import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
-import { useCreateSupplierPaymentMutation } from "@/redux/services/paymentsApi";
+import {
+  useCreateSupplierPaymentMutation,
+  useReverseSupplierPaymentMutation,
+} from "@/redux/services/paymentsApi";
 
 import {
-  supplierPaymentStore,
   formatPaymentCurrency,
   formatPaymentDate,
-  type SupplierPayment,
   type SupplierPaymentMethod,
 } from "@/data/payments/supplierPayments";
 
@@ -30,14 +27,11 @@ const inputClass =
 
 export default function SupplierPaymentsView() {
   // Payments recorded here lower the supplier payable everywhere (Suppliers, Purchases).
-  // Database suppliers: saved with POST /api/supplier-payments (Module 13). Demo suppliers: browser, as before.
-  const newPayments = useLocalStore(supplierPaymentStore);
+  // Saved with POST /api/supplier-payments (Module 13).
   const { payments: allPayments } = useSupplierPaymentList();
-  const { apiIds: supplierApiIds } = useSupplierList();
   const [createOnApi, { isLoading: isSaving }] = useCreateSupplierPaymentMutation();
-  const { session } = useAuthSession();
+  const [reverseOnApi, { isLoading: isReversing }] = useReverseSupplierPaymentMutation();
   const suppliers = useSuppliers();
-  const ready = true;
   const [showForm, setShowForm] = useState(false);
 
   const [supplierId, setSupplierId] = useState("");
@@ -54,6 +48,10 @@ export default function SupplierPaymentsView() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
+  // Reversing a wrong payment.
+  const [reverseId, setReverseId] = useState("");
+  const [reverseReason, setReverseReason] = useState("");
+  const [reverseError, setReverseError] = useState("");
 
   // Live payable: opening balance + unpaid received purchases − payments recorded here.
   const supplierBalances = useMemo(
@@ -81,6 +79,8 @@ export default function SupplierPaymentsView() {
         b.reference.localeCompare(a.reference)
     );
   }, [allPayments]);
+
+  const reversePayment = payments.find((payment) => payment.id === reverseId);
 
   async function handlePayment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -130,56 +130,18 @@ export default function SupplierPaymentsView() {
       return;
     }
 
-    // Database supplier: the API checks the balance, the invoice and the reference again.
-    if (supplierApiIds.has(selectedSupplier.id)) {
-      try {
-        const saved = await createOnApi({
-          supplierId: selectedSupplier.id,
-          amount: paymentAmount,
-          method,
-          date,
-          reference: cleanReference,
-          invoiceReference: invoiceReference.trim() || undefined,
-          notes: notes.trim() || undefined,
-        }).unwrap();
-
-        logAudit(session?.name ?? "Unknown", "Supplier payment recorded", `${saved.reference}: ${formatPaymentCurrency(saved.amount)} to ${selectedSupplier.name} (${saved.method})`);
-        setShowForm(false);
-        setSupplierId("");
-        setAmount("");
-        setReference("");
-        setInvoiceReference("");
-        setDate("");
-        setNotes("");
-        setMethod("Bank Transfer");
-        setMessage(`Payment ${saved.reference} recorded. ${selectedSupplier.name} now owes ${formatPaymentCurrency(saved.balanceAfter)}.`);
-      } catch (paymentError) {
-        setError(getApiErrorMessage(paymentError));
-      }
-      return;
-    }
-
-    const payment: SupplierPayment = {
-      id: crypto.randomUUID(),
-      supplierId: selectedSupplier.id,
-      date,
-      reference: cleanReference,
-      invoiceReference:
-        invoiceReference.trim() || undefined,
-      method,
-      amount: paymentAmount,
-      balanceAfter: Number(
-        (
-          selectedSupplier.currentBalance - paymentAmount
-        ).toFixed(2)
-      ),
-      notes: notes.trim() || undefined,
-    };
-
-    const updated = [...newPayments, payment];
-
+    // The API checks the balance, the invoice and the reference again.
     try {
-      supplierPaymentStore.save(updated);
+      const saved = await createOnApi({
+        supplierId: selectedSupplier.id,
+        amount: paymentAmount,
+        method,
+        date,
+        reference: cleanReference,
+        invoiceReference: invoiceReference.trim() || undefined,
+        notes: notes.trim() || undefined,
+      }).unwrap();
+
       setShowForm(false);
       setSupplierId("");
       setAmount("");
@@ -188,12 +150,25 @@ export default function SupplierPaymentsView() {
       setDate("");
       setNotes("");
       setMethod("Bank Transfer");
+      setMessage(`Payment ${saved.reference} recorded. The shop now owes ${selectedSupplier.name} ${formatPaymentCurrency(saved.balanceAfter)}.`);
+    } catch (paymentError) {
+      setError(getApiErrorMessage(paymentError));
+    }
+  }
 
-      setMessage(
-        "Demo payment recorded. No bank transfer or database update was made."
-      );
-    } catch {
-      setError("Unable to save payment in this browser session.");
+  /** POST /api/supplier-payments/:id/reverse — undo a wrong payment. Nothing is deleted. */
+  async function handleReverse() {
+    setReverseError("");
+    setMessage("");
+    if (reverseReason.trim().length < 5) return setReverseError("Please enter a clear reason.");
+
+    try {
+      const reversed = await reverseOnApi({ id: reverseId, reason: reverseReason.trim() }).unwrap();
+      setReverseId("");
+      setReverseReason("");
+      setMessage(`Payment ${reversed.reference} was reversed. The shop owes ${reversed.supplierName} ${formatPaymentCurrency(reversed.amount)} more again.`);
+    } catch (reverseFailure) {
+      setReverseError(getApiErrorMessage(reverseFailure));
     }
   }
 
@@ -225,7 +200,6 @@ export default function SupplierPaymentsView() {
 
         <button
           type="button"
-          disabled={!ready}
           onClick={() => {
             setShowForm((previous) => !previous);
             setError("");
@@ -438,6 +412,35 @@ export default function SupplierPaymentsView() {
         </section>
       )}
 
+      {/* Reverse a wrong payment */}
+      {reversePayment && (
+        <section className="space-y-3 rounded-xl border border-[#E7C2BD] bg-white p-4">
+          <p className="text-sm font-semibold text-[#A34E45]">
+            Reverse payment {reversePayment.reference} ({formatPaymentCurrency(reversePayment.amount)} to {reversePayment.supplierName})
+          </p>
+          <p className="text-xs text-[#718075]">
+            The payment is kept for records but no longer counts, so the supplier payable goes up again. Use this only for a mistake.
+          </p>
+          <textarea
+            rows={2}
+            value={reverseReason}
+            onChange={(event) => setReverseReason(event.target.value)}
+            placeholder="Reason (required)"
+            aria-label="Reason for reversing"
+            className="w-full rounded-lg border border-[#DCE4DC] p-2 text-sm"
+          />
+          {reverseError && <p role="alert" className="text-xs text-red-600">{reverseError}</p>}
+          <div className="flex gap-2">
+            <button type="button" disabled={isReversing} onClick={handleReverse} className="h-10 rounded-lg bg-[#A34E45] px-4 text-xs font-semibold text-white">
+              Reverse payment
+            </button>
+            <button type="button" onClick={() => setReverseId("")} className="h-10 rounded-lg border border-[#DCE4DC] bg-white px-4 text-xs font-semibold text-[#26392B]">
+              Keep it
+            </button>
+          </div>
+        </section>
+      )}
+
       {/* Payment history */}
       <section className="overflow-hidden rounded-xl border border-[#DCE4DC] bg-white">
         <div className="overflow-x-auto">
@@ -465,11 +468,6 @@ export default function SupplierPaymentsView() {
 
             <tbody>
               {payments.map((payment) => {
-                const supplier = suppliers.find(
-                  (item) =>
-                    item.id === payment.supplierId
-                );
-
                 return (
                   <tr
                     key={payment.id}
@@ -480,7 +478,7 @@ export default function SupplierPaymentsView() {
                     </td>
 
                     <td className="px-4 py-5 text-xs text-[#243429]">
-                      {supplier?.name ?? "Unknown supplier"}
+                      {payment.supplierName}
                     </td>
 
                     <td className="px-4 py-5 text-xs text-[#243429]">
@@ -495,7 +493,27 @@ export default function SupplierPaymentsView() {
                       {payment.reversed && (
                         <div className="mt-1 text-[11px] font-semibold text-[#A34E45]">
                           Reversed — not counted
+                          {payment.reverseReason && (
+                            <span className="block font-normal text-[#718075]">
+                              {payment.reversedBy && `${payment.reversedBy}: `}
+                              {payment.reverseReason}
+                            </span>
+                          )}
                         </div>
+                      )}
+
+                      {!payment.reversed && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReverseId(payment.id);
+                            setReverseReason("");
+                            setReverseError("");
+                          }}
+                          className="mt-1 text-[11px] font-semibold text-[#A34E45] hover:underline"
+                        >
+                          Reverse
+                        </button>
                       )}
                     </td>
 
@@ -534,7 +552,7 @@ export default function SupplierPaymentsView() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-[#718075]">
           Balances are calculated from purchases and payments.
-          Payments to database suppliers are saved to the backend.
+          A wrong payment is reversed, never deleted.
         </p>
 
         <Link

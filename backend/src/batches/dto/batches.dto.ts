@@ -71,6 +71,12 @@ export class CreateOpeningBatchDto {
   @Max(1_000_000)
   quantity: number;
 
+  /** Who supplied this stock. Empty = not known. */
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) => (value === '' ? undefined : value))
+  @IsUUID('all', { message: 'Select a valid supplier.' })
+  supplierId?: string;
+
   /** Cost of one unit. Only roles with "products.cost" may send it; others use the product's cost price. */
   @IsOptional()
   @IsNumber({ maxDecimalPlaces: 2 }, { message: 'Enter a valid unit cost.' })

@@ -1,15 +1,13 @@
-import { createLocalStore } from "@/lib/localStore";
-
 /*
  * Returns & adjustments (Module 14).
  * A return never deletes or edits the original sale or purchase.
+ * Returns come from the database (GET /api/returns).
  * It starts as "Pending" (nothing changes yet). When an Owner/Manager approves it,
- * linked reverse entries are created:
+ * the API creates linked reverse entries:
  *   - Customer return: stock comes back to the same batch (or is written off as damaged),
  *     and money is refunded or taken off the customer's credit balance.
  *   - Supplier return: stock leaves the batch, and the supplier refunds money
  *     or the amount is taken off what we owe them.
- * The functions that make these changes are in returnActions.ts.
  */
 
 export type ReturnKind = "Customer return" | "Supplier return";
@@ -65,12 +63,6 @@ export type ReturnRecord = {
   rejectReason?: string;
 };
 
-export const returnStore = createLocalStore<ReturnRecord[]>(
-  "agribusiness-demo-returns-v1",
-  [],
-  Array.isArray
-);
-
 /** Labels shown in forms and details, worded for each return type. */
 export const resolutionLabels: Record<ReturnKind, Record<ReturnResolution, string>> = {
   "Customer return": {
@@ -98,34 +90,4 @@ export const returnStatusTones: Record<ReturnStatus, "success" | "warning" | "ne
 
 export function formatReturnCurrency(amount: number): string {
   return `Rs. ${amount.toLocaleString("en-PK", { maximumFractionDigits: 2 })}`;
-}
-
-/** Units already returned (or waiting for approval) for one line of a sale or purchase. */
-export function getReturnedQuantity(
-  returns: ReturnRecord[],
-  sourceId: string,
-  productId: string,
-  batchId: string,
-  excludeId?: string
-) {
-  return returns
-    .filter(
-      (record) =>
-        record.id !== excludeId &&
-        record.status !== "Rejected" &&
-        record.sourceId === sourceId &&
-        record.productId === productId &&
-        record.batchId === batchId
-    )
-    .reduce((total, record) => total + record.quantity, 0);
-}
-
-/** Return numbers keep counting up: RET-0001, RET-0002 … */
-export function nextReturnNumber(returns: ReturnRecord[]) {
-  const last = returns.reduce(
-    (max, record) => Math.max(max, Number(record.returnNumber.replace(/\D/g, "")) || 0),
-    0
-  );
-
-  return `RET-${String(last + 1).padStart(4, "0")}`;
 }

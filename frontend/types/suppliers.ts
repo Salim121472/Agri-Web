@@ -22,9 +22,27 @@ export type ApiSupplier = Supplier & {
   updatedAt: string;
 };
 
-/** GET /api/suppliers/:id — also the purchase history (filled by Module 9). */
+/** One received purchase of a supplier, newest first. */
+export type ApiSupplierPurchase = {
+  id: string;
+  purchaseNumber: string;
+  invoiceDate: string;
+  supplierInvoice: string;
+  receivedDate?: string;
+  itemCount: number;
+  total: number;
+  paidAmount: number;
+  /** Paid later with supplier payments (Module 13). */
+  paidLater: number;
+  /** Taken off this invoice by approved supplier returns (Module 14). */
+  returnCredit: number;
+  balanceDue: number;
+  paymentStatus: "Unpaid" | "Partial" | "Paid";
+};
+
+/** GET /api/suppliers/:id — also the received purchases of this supplier (Module 9). */
 export type ApiSupplierDetails = ApiSupplier & {
-  purchases: unknown[];
+  purchases: ApiSupplierPurchase[];
 };
 
 /** POST /api/suppliers — Add Supplier. "" clears an optional field. */

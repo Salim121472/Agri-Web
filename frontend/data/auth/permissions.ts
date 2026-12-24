@@ -129,6 +129,9 @@ const routePermissions: Record<string, Permission> = {
 /** Product screens that change data need more than view access. */
 const productManageViews = ["new", "edit", "edit-category"];
 
+/** Supplier forms include the opening payable, so view access is not enough (e.g. Inventory Staff). */
+const supplierManageViews = ["new", "edit"];
+
 /** Permission needed for a dashboard URL, or null when every signed-in user may open it. */
 export function getRequiredPermission(pathname: string, view?: string | null) {
   const segment = pathname.split("/")[2];
@@ -136,6 +139,10 @@ export function getRequiredPermission(pathname: string, view?: string | null) {
 
   if (segment === "products" && view && productManageViews.includes(view)) {
     return "products.manage";
+  }
+
+  if (segment === "suppliers" && view && supplierManageViews.includes(view)) {
+    return "purchases.view";
   }
 
   return routePermissions[segment] ?? null;

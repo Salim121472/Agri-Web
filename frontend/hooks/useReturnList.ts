@@ -1,8 +1,7 @@
 import { useMemo } from "react";
 
-import { returnStore, type ReturnRecord } from "@/data/returns/returns";
+import type { ReturnRecord } from "@/data/returns/returns";
 import { useAuthSession } from "@/hooks/useAuthSession";
-import { useLocalStore } from "@/hooks/useLocalStore";
 import { useGetReturnsQuery } from "@/redux/services/returnsApi";
 import type { ApiReturn } from "@/types/returns";
 
@@ -10,26 +9,21 @@ import type { ApiReturn } from "@/types/returns";
 const NO_RETURNS: ApiReturn[] = [];
 
 /**
- * Returns (Module 14).
- * Returns saved in the database come from GET /api/returns for roles with "returns.view".
- * The browser-saved demo returns are still added after them, so nothing that was
- * recorded before disappears.
+ * Returns (Module 14) from GET /api/returns, newest first, for roles with "returns.view".
  *
  * The screens show one product per row, but an API return can hold several products. Each
  * product becomes its own row: the first row has the return's id, the next ones "<id>#2", "<id>#3"…
- * `apiIds` tells which rows are in the database (saved with the API).
  */
 export function useReturnList() {
-  const local = useLocalStore(returnStore);
   const { status, session, can } = useAuthSession();
   const canLoad = status === "signed-in" && session?.mfaEnabled === true && can("returns.view");
 
   const query = useGetReturnsQuery(undefined, { skip: !canLoad });
-  const apiReturns = query.data ?? NO_RETURNS;
+  const apiReturns = canLoad ? (query.data ?? NO_RETURNS) : NO_RETURNS;
 
   return useMemo(() => {
     // The same ReturnRecord shape every screen already uses (data/returns/returns.ts).
-    const fromApi: ReturnRecord[] = apiReturns.flatMap((record) =>
+    const returns: ReturnRecord[] = apiReturns.flatMap((record) =>
       record.items.map((item, index) => ({
         id: index === 0 ? record.id : `${record.id}#${index + 1}`,
         returnNumber: record.returnNumber,
@@ -63,10 +57,10 @@ export function useReturnList() {
     );
 
     return {
-      returns: [...fromApi, ...local],
-      apiIds: new Set(fromApi.map((record) => record.id)),
+      returns,
       /** Also true while the list reloads after a save, so a new return is never shown as "not found". */
       isFetching: status === "loading" || (canLoad && query.isFetching),
+      error: query.error,
     };
-  }, [apiReturns, local, status, canLoad, query.isFetching]);
+  }, [apiReturns, status, canLoad, query.isFetching, query.error]);
 }

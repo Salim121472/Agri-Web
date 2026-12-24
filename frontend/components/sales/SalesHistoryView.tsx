@@ -7,50 +7,54 @@ import { ArrowLeft, Printer, Search } from "lucide-react";
 import SaleReceipt from "./SaleReceipt";
 import StatusBadge from "@/components/ui/StatusBadge";
 import {
-  cancelSale,
   getSaleTotal,
   formatSaleCurrency,
+  type Sale,
 } from "@/data/sales/sales";
-import { logAudit } from "@/data/audit-logs/auditLogs";
 import { formatDate } from "@/lib/format";
 import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
 import { useAuthSession } from "@/hooks/useAuthSession";
-import { useSaleList } from "@/hooks/useSaleList";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { useSale, useSaleList } from "@/hooks/useSaleList";
 import { useCancelSaleMutation } from "@/redux/services/salesApi";
 
+/** Sales loaded at a time; "Show more sales" loads the next ones. */
+const PAGE_SIZE = 100;
+/** The API sends at most this many. Older sales are found with the search. */
+const MAX_SALES = 5000;
+
 export default function SalesHistoryView({ saleId }: { saleId?: string }) {
-  // Sales from the API (Module 11), then the browser-saved demo sales.
-  const { sales, apiIds, isLoading } = useSaleList();
   const [cancelOnApi, { isLoading: isCancelling }] = useCancelSaleMutation();
-  const { session, can } = useAuthSession();
+  const { can } = useAuthSession();
   const [search, setSearch] = useState("");
-  const [status, setStatus] = useState("All");
+  const [status, setStatus] = useState<"All" | Sale["status"]>("All");
+  const [limit, setLimit] = useState(PAGE_SIZE);
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
 
-  const selected = sales.find((sale) => sale.id === saleId);
+  // The API searches the whole sales history (Module 11), not only the sales on the screen.
+  const query = useDebouncedValue(search.trim());
+  const { sales: rows, isLoading: isListLoading, isFetching, error: listError } = useSaleList({
+    search: query || undefined,
+    status: status === "All" ? undefined : status,
+    limit,
+  });
+  const { sale: selected, isLoading } = useSale(saleId ?? "");
 
-  /** Database sale: POST /api/sales/:id/cancel. Demo sale: cancelled in the browser as before. */
+  /** POST /api/sales/:id/cancel — stock goes back, credit is reversed. */
   async function handleCancel(id: string) {
     setError("");
 
-    if (!apiIds.has(id)) {
-      const result = cancelSale(id, reason, session?.name ?? "Unknown");
-      setError(result ?? "");
-      return;
-    }
-
     if (reason.trim().length < 5) return setError("Please enter a clear cancellation reason.");
     try {
-      const cancelled = await cancelOnApi({ id, reason: reason.trim() }).unwrap();
-      logAudit(session?.name ?? "Unknown", "Sale cancelled", `${cancelled.invoiceNumber} (${formatSaleCurrency(cancelled.total)}): ${reason.trim()}`);
+      await cancelOnApi({ id, reason: reason.trim() }).unwrap();
     } catch (cancelError) {
       setError(getApiErrorMessage(cancelError));
     }
   }
 
   if (saleId) {
-    // Wait for the sales from the API before saying "not found".
+    // Wait for the sale from the API before saying "not found".
     if (!selected && isLoading) return null;
 
     if (!selected) {
@@ -110,11 +114,6 @@ export default function SalesHistoryView({ saleId }: { saleId?: string }) {
     );
   }
 
-  const rows = sales.filter((sale) => {
-    const text = `${sale.invoiceNumber} ${sale.customerName}`.toLowerCase();
-    return text.includes(search.trim().toLowerCase()) && (status === "All" || sale.status === status);
-  });
-
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -130,7 +129,7 @@ export default function SalesHistoryView({ saleId }: { saleId?: string }) {
           <Search size={17} className="absolute left-3 top-3 text-[#879288]" />
           <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search invoice or customer..." aria-label="Search sales" className="h-11 w-full rounded-lg border border-[#DCE2D9] bg-white pl-10 pr-3 text-sm" />
         </div>
-        <select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Filter sales" className="h-11 rounded-lg border border-[#DCE2D9] bg-white px-3 text-sm">
+        <select value={status} onChange={(e) => setStatus(e.target.value as "All" | Sale["status"])} aria-label="Filter sales" className="h-11 rounded-lg border border-[#DCE2D9] bg-white px-3 text-sm">
           <option value="All">All sales</option>
           <option value="Completed">Completed</option>
           <option value="Cancelled">Cancelled</option>
@@ -162,11 +161,30 @@ export default function SalesHistoryView({ saleId }: { saleId?: string }) {
               </tr>
             ))}
             {rows.length === 0 && (
-              <tr><td colSpan={8} className="py-12 text-center text-sm text-[#718075]">No sales yet. Complete a sale in the POS.</td></tr>
+              <tr><td colSpan={8} className="py-12 text-center text-sm text-[#718075]">
+                {listError
+                  ? getApiErrorMessage(listError)
+                  : isListLoading || isFetching
+                    ? "Loading sales..."
+                    : query || status !== "All"
+                      ? "No sales match your search."
+                      : "No sales yet. Complete a sale in the POS."}
+              </td></tr>
             )}
           </tbody>
         </table>
       </div>
+
+      {rows.length >= limit && limit < MAX_SALES && (
+        <button
+          type="button"
+          disabled={isFetching}
+          onClick={() => setLimit((current) => Math.min(current + PAGE_SIZE, MAX_SALES))}
+          className="mx-auto flex h-10 items-center rounded-lg border border-[#DCE4DC] bg-white px-5 text-xs font-semibold text-[#1E5A3B]"
+        >
+          {isFetching ? "Loading..." : "Show more sales"}
+        </button>
+      )}
     </div>
   );
 }

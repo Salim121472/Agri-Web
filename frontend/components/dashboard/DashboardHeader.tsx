@@ -7,7 +7,10 @@ import {
 } from "lucide-react";
 
 import { getInitials } from "@/data/auth/auth";
+import { canAccessPath } from "@/data/auth/permissions";
 import { useAuthSession } from "@/hooks/useAuthSession";
+import { useBusinessSettings } from "@/hooks/useBusinessSettings";
+import { useUnreadCount } from "@/hooks/useNotifications";
 
 type HeaderProps = {
   onMenuClick: () => void;
@@ -24,6 +27,11 @@ export default function DashboardHeader({
 }: HeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const { session } = useAuthSession();
+  const { shopName } = useBusinessSettings();
+  const unreadCount = useUnreadCount();
+
+  // "Business settings" is only for the Owner, so other roles do not see the link.
+  const menuLinks = userMenuLinks.filter((item) => session && canAccessPath(session.role, item.href));
 
   return (
     <header className="sticky top-0 z-30 flex min-h-18 items-center justify-between gap-3 border-b border-[#E3E5DE] bg-[#FAFAF7] px-4 sm:px-6 lg:px-8">
@@ -42,7 +50,7 @@ export default function DashboardHeader({
             <Store size={17} />
           </span>
           <span className="truncate text-xs font-semibold text-[#24392B] sm:text-sm">
-            Main Shop
+            {shopName}
           </span>
         </div>
       </div>
@@ -50,10 +58,15 @@ export default function DashboardHeader({
       <div className="flex items-center gap-3 sm:gap-5">
         <Link
           href="/dashboard/notifications"
-          aria-label="Notifications"
-          className="rounded-lg p-2 text-[#5A675D] hover:bg-[#EBF1EB]"
+          aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : "Notifications"}
+          className="relative rounded-lg p-2 text-[#5A675D] hover:bg-[#EBF1EB]"
         >
           <Bell size={19} />
+          {unreadCount > 0 && (
+            <span className="absolute -right-0.5 -top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[#BB3934] px-1 text-[10px] font-semibold text-white">
+              {unreadCount > 99 ? "99+" : unreadCount}
+            </span>
+          )}
         </Link>
 
         <div className="relative">
@@ -79,7 +92,7 @@ export default function DashboardHeader({
               role="menu"
               className="absolute right-0 top-full mt-2 w-52 rounded-xl border border-[#E0E4DD] bg-white p-1.5 shadow-lg"
             >
-              {userMenuLinks.map((item) => (
+              {menuLinks.map((item) => (
                 <Link
                   key={item.href}
                   href={item.href}

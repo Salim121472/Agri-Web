@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 
+import { getImageUrl } from "@/data/files/files";
 import type { Product } from "@/data/products/products";
 import type { StorefrontProduct } from "@/data/storefront/storefront";
 import { useAuthSession } from "@/hooks/useAuthSession";
@@ -30,6 +31,7 @@ export function usePublicProductSearch(filters: PublicSearchFilters) {
           (product): StorefrontProduct => ({
             ...product,
             ...toVisitorStock({ ...product.stock, productId: product.id }),
+            imageUrl: getImageUrl(product.imageUrl),
             barcode: "",
             costPrice: 0,
             isActive: true,

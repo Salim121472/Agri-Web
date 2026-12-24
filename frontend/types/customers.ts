@@ -7,8 +7,7 @@ import type { Customer, CustomerStatus } from "@/data/customers/customers";
 
 /**
  * One customer from GET /api/customers — the frontend Customer plus its summary.
- * The summary is 0 / empty until POS & Sales (Module 11) and the Credit Ledger (Module 12)
- * are on the API; the screens still calculate it from the browser records until then.
+ * The API calculates the summary from the sales (Module 11) and the credit ledger (Module 12).
  */
 export type ApiCustomer = Customer & {
   totalPurchases: number;
@@ -20,9 +19,24 @@ export type ApiCustomer = Customer & {
   updatedAt: string;
 };
 
-/** GET /api/customers/:id — also the purchase history and credit ledger (filled by Modules 11 and 12). */
+/** One sale to a customer, newest first. */
+export type ApiCustomerSale = {
+  id: string;
+  invoiceNumber: string;
+  date: string;
+  /** Units sold. */
+  itemCount: number;
+  total: number;
+  paymentMethod: "Cash" | "Bank" | "Card" | "Credit";
+  paidAmount: number;
+  creditAmount: number;
+  dueDate?: string;
+  status: "Completed" | "Cancelled";
+};
+
+/** GET /api/customers/:id — also the purchase history and credit ledger. */
 export type ApiCustomerDetails = ApiCustomer & {
-  sales: unknown[];
+  sales: ApiCustomerSale[];
   ledger: unknown[];
 };
 

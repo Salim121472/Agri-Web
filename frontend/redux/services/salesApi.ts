@@ -1,5 +1,5 @@
 import { authApi } from "@/redux/services/authApi";
-import type { ApiSale, CancelSaleRequest, SaleInput } from "@/types/sales";
+import type { ApiSale, CancelSaleRequest, SaleInput, SaleListQuery } from "@/types/sales";
 
 /*
  * Module 11 — Sales API (every route needs "pos.use"; cancelling also needs "sales.cancel").
@@ -16,8 +16,8 @@ export const salesApi = authApi
     endpoints: (builder) => ({
       // ─── Read ──────────────────────────────────────────────────────────
       /** Sales history, newest first. */
-      getSales: builder.query<ApiSale[], void>({
-        query: () => "/sales",
+      getSales: builder.query<ApiSale[], SaleListQuery | void>({
+        query: (params) => ({ url: "/sales", params: params ?? undefined }),
         providesTags: ["Sale"],
       }),
 

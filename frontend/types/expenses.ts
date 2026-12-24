@@ -38,8 +38,10 @@ export type ExpenseInput = {
   amount: number;
   paidVia: ExpensePaymentMethod;
   notes?: string;
-  /** File name only. File storage is added later. */
+  /** File name of the receipt, shown in the table. */
   receiptName?: string;
+  /** Path from POST /api/files/expenses. */
+  receiptUrl?: string;
 };
 
 /** POST /api/expenses/:id/reverse */

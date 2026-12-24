@@ -8,6 +8,7 @@ import PageHeader from "@/components/ui/PageHeader";
 import StatusBadge from "@/components/ui/StatusBadge";
 import {
   getPurchaseTotal,
+  getBalanceDue,
   getPaymentStatus,
   formatPurchaseCurrency,
   type PurchaseStatus,
@@ -20,7 +21,7 @@ const statusTones = { Draft: "warning", Received: "success", Cancelled: "neutral
 const paymentTones = { Unpaid: "danger", Partial: "warning", Paid: "success" } as const;
 
 export default function PurchaseListView() {
-  // Purchases and suppliers from the API (Modules 9 and 8), then the browser-saved demo records.
+  // Purchases and suppliers from the API (Modules 9 and 8).
   const { purchases } = usePurchaseList();
   const { suppliers } = useSupplierList();
   const [search, setSearch] = useState("");
@@ -67,11 +68,8 @@ export default function PurchaseListView() {
           { label: "Value of drafts", value: formatPurchaseCurrency(drafts.reduce((total, item) => total + getPurchaseTotal(item), 0)) },
           {
             label: "Unpaid on received invoices",
-            value: formatPurchaseCurrency(
-              purchases
-                .filter((item) => item.status === "Received")
-                .reduce((total, item) => total + getPurchaseTotal(item) - item.paidAmount, 0)
-            ),
+            // Supplier payments made later and return credits are already taken off.
+            value: formatPurchaseCurrency(purchases.reduce((total, item) => total + getBalanceDue(item), 0)),
           },
         ].map((card) => (
           <section key={card.label} className="rounded-xl border border-[#DCE4DC] bg-white p-5">

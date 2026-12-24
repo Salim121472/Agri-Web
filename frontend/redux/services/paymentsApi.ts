@@ -1,6 +1,7 @@
 import { authApi } from "@/redux/services/authApi";
 import type {
   ApiCashClosure,
+  ApiCashDay,
   ApiSupplierPayment,
   CloseCashDayRequest,
   ReverseSupplierPaymentRequest,
@@ -15,15 +16,20 @@ import type {
  * Tags: a supplier payment (or its reversal) reloads the payments ("SupplierPayment"), the
  * suppliers ("Supplier", their payable changed) and the purchases ("Purchase", the invoice
  * may now be Partial or Paid). Closing a day reloads the closed days ("CashClosure").
+ * A cash day is built from sales, customer payments, supplier payments, purchases, returns and
+ * expenses, so it reloads when any of them changes.
  */
 export const paymentsApi = authApi
-  .enhanceEndpoints({ addTagTypes: ["SupplierPayment", "Supplier", "Purchase", "CashClosure"] })
+  .enhanceEndpoints({
+    addTagTypes: ["SupplierPayment", "Supplier", "Purchase", "CashClosure", "Sale", "CreditEntry", "Return", "Expense"],
+  })
   .injectEndpoints({
     endpoints: (builder) => ({
       // ─── Supplier payments ─────────────────────────────────────────────
       /** Supplier payment history, newest first, with the balance after each payment. */
       getSupplierPayments: builder.query<ApiSupplierPayment[], void>({
-        query: () => "/supplier-payments",
+        // Without a limit the API sends only the newest 500.
+        query: () => ({ url: "/supplier-payments", params: { limit: 5000 } }),
         providesTags: ["SupplierPayment"],
       }),
 
@@ -38,6 +44,12 @@ export const paymentsApi = authApi
       }),
 
       // ─── Cash days ─────────────────────────────────────────────────────
+      /** One day: opening cash, money in and out, expected till, the closing and every movement. */
+      getCashDay: builder.query<ApiCashDay, string>({
+        query: (date) => ({ url: "/cash", params: { date } }),
+        providesTags: ["CashClosure", "Sale", "CreditEntry", "SupplierPayment", "Purchase", "Return", "Expense"],
+      }),
+
       /** Closed cash days, newest first. */
       getCashClosures: builder.query<ApiCashClosure[], void>({
         query: () => "/cash/closures",
@@ -56,6 +68,7 @@ export const {
   useGetSupplierPaymentsQuery,
   useCreateSupplierPaymentMutation,
   useReverseSupplierPaymentMutation,
+  useGetCashDayQuery,
   useGetCashClosuresQuery,
   useCloseCashDayMutation,
 } = paymentsApi;

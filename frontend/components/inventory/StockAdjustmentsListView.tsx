@@ -3,19 +3,15 @@
 import Link from "next/link";
 
 import StatusBadge from "@/components/ui/StatusBadge";
-import { adjustmentTypes, getMovementRows } from "@/data/inventory/ledger";
 import { formatDate } from "@/lib/format";
-import { useInventory } from "@/hooks/useInventory";
-import { useProducts } from "@/hooks/useProducts";
+import { useAuthSession } from "@/hooks/useAuthSession";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
+import { useGetAdjustmentsQuery } from "@/redux/services/inventoryApi";
 
-/** Stock adjustments are ledger movements of an adjustment type. */
+/** Every stock adjustment, newest first, from GET /api/inventory/adjustments (Module 7). */
 export default function StockAdjustmentsListView() {
-  const inventory = useInventory();
-  const products = useProducts();
-
-  const rows = getMovementRows(inventory).filter((row) =>
-    (adjustmentTypes as readonly string[]).includes(row.type)
-  );
+  const { can } = useAuthSession();
+  const { data: rows = [], error, isLoading } = useGetAdjustmentsQuery(undefined, { skip: !can("inventory.view") });
 
   return (
     <div className="w-full space-y-6">
@@ -49,34 +45,30 @@ export default function StockAdjustmentsListView() {
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => {
-              const product = products.find((item) => item.id === row.productId);
-
-              return (
-                <tr key={row.id} className="border-t border-[#EEF1ED] text-xs">
-                  <td className="px-4 py-4 font-semibold">{row.reference}</td>
-                  <td className="px-4 py-4 whitespace-nowrap">{formatDate(row.date)}</td>
-                  <td className="px-4 py-4">{product ? `${product.name} ${product.pack}` : "Unknown product"}</td>
-                  <td className="px-4 py-4">{row.batchNumber}</td>
-                  <td className="px-4 py-4">
-                    <StatusBadge tone={row.type === "Damaged" || row.type === "Expired" ? "danger" : "warning"}>
-                      {row.type}
-                    </StatusBadge>
-                  </td>
-                  <td className={`px-4 py-4 font-semibold ${row.quantity < 0 ? "text-[#C15143]" : "text-[#287B4B]"}`}>
-                    {row.quantity > 0 ? `+${row.quantity}` : row.quantity}
-                  </td>
-                  <td className="px-4 py-4 font-semibold">{row.balance}</td>
-                  <td className="max-w-[220px] px-4 py-4 text-[#58695D]">{row.reason ?? "—"}</td>
-                  <td className="px-4 py-4 text-[#58695D]">{row.recordedBy ?? "—"}</td>
-                </tr>
-              );
-            })}
+            {rows.map((row) => (
+              <tr key={row.id} className="border-t border-[#EEF1ED] text-xs">
+                <td className="px-4 py-4 font-semibold">{row.reference}</td>
+                <td className="px-4 py-4 whitespace-nowrap">{formatDate(row.date)}</td>
+                <td className="px-4 py-4">{row.productName} {row.productPack}</td>
+                <td className="px-4 py-4">{row.batchNumber}</td>
+                <td className="px-4 py-4">
+                  <StatusBadge tone={row.type === "Damaged" || row.type === "Expired" ? "danger" : "warning"}>
+                    {row.type}
+                  </StatusBadge>
+                </td>
+                <td className={`px-4 py-4 font-semibold ${row.quantity < 0 ? "text-[#C15143]" : "text-[#287B4B]"}`}>
+                  {row.quantity > 0 ? `+${row.quantity}` : row.quantity}
+                </td>
+                <td className="px-4 py-4 font-semibold">{row.balance}</td>
+                <td className="max-w-[220px] px-4 py-4 text-[#58695D]">{row.reason ?? "—"}</td>
+                <td className="px-4 py-4 text-[#58695D]">{row.recordedBy ?? "—"}</td>
+              </tr>
+            ))}
 
             {rows.length === 0 && (
               <tr>
                 <td colSpan={9} className="py-12 text-center text-sm text-[#718075]">
-                  No stock adjustments recorded yet.
+                  {error ? getApiErrorMessage(error) : isLoading ? "Loading stock adjustments..." : "No stock adjustments recorded yet."}
                 </td>
               </tr>
             )}

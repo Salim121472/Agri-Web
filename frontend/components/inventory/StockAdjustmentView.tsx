@@ -7,15 +7,12 @@ import { useRouter } from "next/navigation";
 import {
   adjustmentTypes,
   getBatchRows,
-  recordAdjustment,
   type AdjustmentType,
 } from "@/data/inventory/ledger";
 import { formatDate } from "@/lib/format";
 import { useInventory } from "@/hooks/useInventory";
 import { useProducts } from "@/hooks/useProducts";
-import { useAuthSession } from "@/hooks/useAuthSession";
 import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
-import { useGetBatchesQuery } from "@/redux/services/batchesApi";
 import { useCreateAdjustmentMutation } from "@/redux/services/inventoryApi";
 
 const inputClass =
@@ -23,18 +20,13 @@ const inputClass =
 
 /**
  * Damaged, expired and count-correction stock changes. Each one becomes a ledger movement.
- * Batches saved in the database are adjusted with POST /api/inventory/adjustments (Module 7).
- * Batches that exist only in the browser (from purchases received before Module 9 is
- * connected) are still adjusted in the browser ledger.
+ * Saved with POST /api/inventory/adjustments (Module 7).
  */
 export default function StockAdjustmentView() {
   const router = useRouter();
   const inventory = useInventory();
   const products = useProducts();
-  const { session, can } = useAuthSession();
   const [createAdjustment, { isLoading }] = useCreateAdjustmentMutation();
-  // Same cached list useInventory() loads, so no extra request.
-  const { data: apiBatches } = useGetBatchesQuery(undefined, { skip: !can("inventory.view") });
 
   const [productId, setProductId] = useState("");
   const [batchId, setBatchId] = useState("");
@@ -55,29 +47,11 @@ export default function StockAdjustmentView() {
     event.preventDefault();
     setError("");
 
-    if (apiBatches?.some((item) => item.id === batchId)) {
-      try {
-        // The API checks the rules, saves the signed-in user and creates the ADJ- reference.
-        await createAdjustment({ batchId, type, quantity: change, reason: reason.trim() }).unwrap();
-      } catch (saveError) {
-        setError(getApiErrorMessage(saveError));
-        return;
-      }
-
-      router.push("/dashboard/inventory?view=adjustments");
-      return;
-    }
-
-    const result = recordAdjustment({
-      batchId,
-      type,
-      quantity: change,
-      reason,
-      recordedBy: session?.name ?? "Unknown",
-    });
-
-    if ("error" in result) {
-      setError(result.error);
+    try {
+      // The API checks the rules, saves the signed-in user and creates the ADJ- reference.
+      await createAdjustment({ batchId, type, quantity: change, reason: reason.trim() }).unwrap();
+    } catch (saveError) {
+      setError(getApiErrorMessage(saveError));
       return;
     }
 

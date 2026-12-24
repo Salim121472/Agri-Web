@@ -42,7 +42,10 @@ export type Product = {
   /** Shown in the homepage "Featured products" section (only when published). */
   isFeatured?: boolean;
   description?: string;
+  /** First image, shown on the website. */
   imageUrl?: string;
+  /** Every image in display order, as saved by the API (see getImageUrl in data/files/files.ts). */
+  images?: string[];
 };
 
 export const productUnits = ["Bottle", "Bag", "Pack", "Box", "Can", "Piece"];

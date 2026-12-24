@@ -21,6 +21,7 @@ import {
 } from "@/data/inventory/ledger";
 import { formatDate } from "@/lib/format";
 import { useInventory } from "@/hooks/useInventory";
+import { useGetBatchStockQuery, useGetFefoBatchesQuery } from "@/redux/services/batchesApi";
 
 type Props = {
   productId: string;
@@ -31,6 +32,13 @@ export default function ProductDetailsView({ productId }: Props) {
   const inventory = useInventory();
   const product = useProducts().find((item) => item.id === productId);
   const productsLoading = useProductsLoading();
+
+  // Cashier and Accountant cannot load the stock ledger ("inventory.view"). They get this product's
+  // totals and sellable batches from GET /api/batches/stock and GET /api/batches/fefo/:productId.
+  const canSeeLedger = can("inventory.view");
+  const skipTotals = canSeeLedger || !product;
+  const { data: stockRows } = useGetBatchStockQuery(productId, { skip: skipTotals });
+  const { data: sellableBatches } = useGetFefoBatchesQuery(productId, { skip: skipTotals });
 
   // Wait for the product list before deciding the product does not exist.
   if (!product && productsLoading) return null;
@@ -56,26 +64,26 @@ export default function ProductDetailsView({ productId }: Props) {
 
   const displayName = `${product.name} ${product.pack}`;
 
-  // Batches, balances and history all come from the stock ledger.
-  const batches = getBatchRows(inventory, product.id);
+  // With ledger access, batches, balances and history all come from the stock ledger.
+  const batches = canSeeLedger ? getBatchRows(inventory, product.id) : (sellableBatches ?? []);
   const movements = getMovementRows(inventory, product.id);
-  const stock = getProductStock(inventory, product.id);
-  const nextBatch = getFefoBatches(inventory, product.id)[0];
+  const stock = canSeeLedger ? getProductStock(inventory, product.id) : stockRows?.[0];
+  const nextBatch = canSeeLedger ? getFefoBatches(inventory, product.id)[0] : sellableBatches?.[0];
 
   const stats = [
     {
       label: "On hand (all batches)",
-      value: `${stock.onHand} units`,
+      value: stock ? `${stock.onHand} units` : "—",
       icon: Package,
     },
     {
       label: "Sellable (not expired)",
-      value: `${stock.sellable} units`,
+      value: stock ? `${stock.sellable} units` : "—",
       icon: Boxes,
     },
     {
       label: "Expired, not sellable",
-      value: `${stock.expired} units`,
+      value: stock ? `${stock.expired} units` : "—",
       icon: AlertTriangle,
     },
     {
@@ -119,7 +127,9 @@ export default function ProductDetailsView({ productId }: Props) {
         </h1>
 
         <p className="mt-1 text-xs text-[#718075]">
-          Product information, stock batches and inventory transaction history.
+          {canSeeLedger
+            ? "Product information, stock batches and inventory transaction history."
+            : "Product information and sellable stock batches."}
         </p>
       </div>
 
@@ -299,7 +309,7 @@ export default function ProductDetailsView({ productId }: Props) {
                     colSpan={5}
                     className="py-12 text-center text-sm text-[#718075]"
                   >
-                    No batches recorded for this product.
+                    {canSeeLedger ? "No batches recorded for this product." : "No sellable batches for this product."}
                   </td>
                 </tr>
               )}
@@ -309,68 +319,69 @@ export default function ProductDetailsView({ productId }: Props) {
       </section>
 
       {/* Inventory history */}
-      <section className="overflow-hidden rounded-xl border border-[#DCE4DC] bg-white">
-        <div className="border-b border-[#EDF0EC] px-5 py-4">
-          <h2 className="text-base font-semibold text-[#192B20]">
-            Inventory movement history
-          </h2>
-        </div>
+      {canSeeLedger && (
+        <section className="overflow-hidden rounded-xl border border-[#DCE4DC] bg-white">
+          <div className="border-b border-[#EDF0EC] px-5 py-4">
+            <h2 className="text-base font-semibold text-[#192B20]">
+              Inventory movement history
+            </h2>
+          </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[580px] text-left">
-            <thead className="bg-[#F5F7F5]">
-              <tr>
-                {[
-                  "Date",
-                  "Reference",
-                  "Batch",
-                  "Movement",
-                  "Quantity",
-                  "Balance after",
-                ].map((heading) => (
-                  <th
-                    key={heading}
-                    className="px-4 py-4 text-xs font-semibold text-[#68776C]"
-                  >
-                    {heading}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-
-            <tbody>
-              {movements.map((item) => (
-                <tr key={item.id} className="border-t border-[#EEF1ED]">
-                  <td className="px-4 py-5 text-xs">{formatDate(item.date)}</td>
-                  <td className="px-4 py-5 text-xs">{item.reference}</td>
-                  <td className="px-4 py-5 text-xs">{item.batchNumber}</td>
-                  <td className="px-4 py-5 text-xs">{item.type}</td>
-                  <td className="px-4 py-5 text-xs">
-                    {item.quantity > 0 ? "+" : ""}
-                    {item.quantity}
-                  </td>
-                  <td className="px-4 py-5 text-xs">{item.balance}</td>
-                </tr>
-              ))}
-
-              {movements.length === 0 && (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[580px] text-left">
+              <thead className="bg-[#F5F7F5]">
                 <tr>
-                  <td
-                    colSpan={6}
-                    className="py-10 text-center text-sm text-[#718075]"
-                  >
-                    No inventory movements recorded.
-                  </td>
+                  {[
+                    "Date",
+                    "Reference",
+                    "Batch",
+                    "Movement",
+                    "Quantity",
+                    "Balance after",
+                  ].map((heading) => (
+                    <th
+                      key={heading}
+                      className="px-4 py-4 text-xs font-semibold text-[#68776C]"
+                    >
+                      {heading}
+                    </th>
+                  ))}
                 </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
+              </thead>
+
+              <tbody>
+                {movements.map((item) => (
+                  <tr key={item.id} className="border-t border-[#EEF1ED]">
+                    <td className="px-4 py-5 text-xs">{formatDate(item.date)}</td>
+                    <td className="px-4 py-5 text-xs">{item.reference}</td>
+                    <td className="px-4 py-5 text-xs">{item.batchNumber}</td>
+                    <td className="px-4 py-5 text-xs">{item.type}</td>
+                    <td className="px-4 py-5 text-xs">
+                      {item.quantity > 0 ? "+" : ""}
+                      {item.quantity}
+                    </td>
+                    <td className="px-4 py-5 text-xs">{item.balance}</td>
+                  </tr>
+                ))}
+
+                {movements.length === 0 && (
+                  <tr>
+                    <td
+                      colSpan={6}
+                      className="py-10 text-center text-sm text-[#718075]"
+                    >
+                      No inventory movements recorded.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
 
       <p className="text-xs leading-relaxed text-[#87948A]">
-        Demo data saved in this browser. Stock is calculated from the batch
-        movements above; the backend will record the same movements.
+        Stock is calculated from the batch movements saved in the database.
       </p>
     </div>
   );

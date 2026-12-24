@@ -29,7 +29,7 @@ export type Expense = {
   amount: number;
   paidVia: ExpensePaymentMethod;
   notes?: string;
-  /** File name of the receipt (the file itself is saved once file storage is added). */
+  /** File name of the receipt, shown in the table. */
   receiptName?: string;
   recordedBy?: string;
 };

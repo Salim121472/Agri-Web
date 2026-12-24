@@ -158,7 +158,7 @@ export function ExpiryAlertsCard() {
         </Link>
       }
     >
-      <p className="mb-4 text-xs text-[#78857B]">Batches in stock that expire within 60 days.</p>
+      <p className="mb-4 text-xs text-[#78857B]">{m.expiryWindowDays ? `Batches in stock that expire within ${m.expiryWindowDays} days.` : "Batches in stock that expire soon."}</p>
       {expiryAlerts.length === 0 && <p className="py-4 text-sm text-[#78857B]">{m.error ? getApiErrorMessage(m.error) : m.isLoading ? "Loading..." : "No batches expiring soon."}</p>}
       <div className="divide-y divide-[#EDF0EB]">
         {expiryAlerts.map((item) => {
@@ -187,7 +187,7 @@ export function ShopSummary() {
   const m = useDashboardMetrics();
   const shopSummary = [
     { label: "Products Sold", value: String(m.unitsToday), info: "Units sold today", icon: "products", href: "/dashboard/pos?view=sales" },
-    { label: "Expiring Soon", value: `${m.expiring.length} batches`, info: "Within the 60-day alert window", icon: "expiry", href: "/dashboard/inventory?view=batches" },
+    { label: "Expiring Soon", value: `${m.expiring.length} batches`, info: m.expiryWindowDays ? `Within the ${m.expiryWindowDays}-day alert window` : "Within the alert window", icon: "expiry", href: "/dashboard/inventory?view=batches" },
     { label: "Supplier Payables", value: formatCurrency(m.payables), info: "Outstanding supplier balance", icon: "payables", href: "/dashboard/suppliers" },
   ];
 

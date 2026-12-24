@@ -87,6 +87,18 @@ export function CategoryGrid() {
             href={`/shop?category=${encodeURIComponent(category.name)}`}
             className="group rounded-xl border border-[#DCE4DC] bg-white p-4 transition hover:border-[#A6C8AE] hover:shadow-sm"
           >
+            {/* Image from Edit category: a full URL, or a file in the public folder. A missing file is hidden. */}
+            {category.image && (
+              // eslint-disable-next-line @next/next/no-img-element -- staff can use any image path or URL
+              <img
+                src={/^(https?:\/\/|\/)/.test(category.image) ? category.image : `/${category.image}`}
+                alt=""
+                onError={(event) => {
+                  event.currentTarget.style.display = "none";
+                }}
+                className="mb-3 h-20 w-full rounded-lg object-cover"
+              />
+            )}
             <p className="text-sm font-semibold text-[#192B20] group-hover:text-[#1E5A3B]">{category.name}</p>
             <p className="mt-1 inline-flex items-center gap-1 text-xs text-[#718075]">
               Explore products

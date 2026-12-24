@@ -60,6 +60,11 @@ class EnvironmentVariables {
   @Min(0)
   TRUST_PROXY: number = 0;
 
+  /** Folder where uploaded files are saved. On a server, use a folder that is kept and backed up. */
+  @IsString()
+  @IsNotEmpty()
+  UPLOAD_DIR: string = 'uploads';
+
   // ─── Emails (SMTP) ───────────────────────────────────────────────────────
   // May be left out while developing: emails are then printed in the console. Required in production.
 
