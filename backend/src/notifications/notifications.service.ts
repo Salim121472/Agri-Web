@@ -37,6 +37,9 @@ const EXPIRY_REMINDERS = [7, 15, 30];
 const SECURITY_DAYS = 30;
 const SECURITY_LIMIT = 50;
 
+/** The newest waiting online orders in the inbox. The Orders page shows all of them. */
+const ORDER_LIMIT = 50;
+
 /** The security events worth an alert. The full list stays in GET /api/security-events. */
 const SECURITY_MESSAGES: Partial<Record<SecurityEventType, string>> = {
   ACCOUNT_LOCKED: 'was locked after too many failed sign-ins',
@@ -68,11 +71,13 @@ type Alert = {
  * - Only what belongs to a user is stored: which alerts they read, and their preferences.
  *   One person marking an alert read does not hide it from the others.
  * - Each role gets only the alerts it may see: stock for everyone, expiry with "inventory.view",
- *   customer credit with "credit.view", supplier payables with "payments.view".
+ *   customer credit with "credit.view", supplier payables with "payments.view", online orders
+ *   with "orders.view".
  *   The Owner gets security alerts of every account, the others only of their own.
  * - Every alert type can be switched off, except security alerts.
- * - Online-order alerts are added with Module 22. Emails and the daily summary are sent once an
- *   email provider is connected; until then the choice is only saved.
+ * - Every online order that waits for the shop is an alert until it is confirmed or cancelled (22).
+ * - Emails and the daily summary are sent once an email provider is connected; until then the
+ *   choice is only saved.
  */
 @Injectable()
 export class NotificationsService {
@@ -147,17 +152,18 @@ export class NotificationsService {
     const preferences = await this.preferences(user);
     const on = (wanted: boolean) => preferences.inAppEnabled && wanted;
 
-    const [stock, expiry, credit, suppliers, security, reads] = await Promise.all([
+    const [stock, expiry, credit, suppliers, orders, security, reads] = await Promise.all([
       on(preferences.lowStockAlerts) ? this.stockAlerts(user) : [],
       on(preferences.expiryAlerts) ? this.expiryAlerts(preferences.expiryDays, user) : [],
       on(preferences.creditReminders) ? this.creditAlerts(user) : [],
       on(preferences.supplierReminders) ? this.supplierAlerts(user) : [],
+      on(preferences.orderAlerts) ? this.orderAlerts(user) : [],
       this.securityAlerts(user),
       this.prisma.notificationRead.findMany({ where: { userId: user.id } }),
     ]);
     const readTimes = new Map(reads.map((read) => [read.alertId, read.readAt]));
 
-    const items = [...security, ...stock, ...expiry, ...credit, ...suppliers]
+    const items = [...security, ...orders, ...stock, ...expiry, ...credit, ...suppliers]
       .map(({ since, ...alert }) => {
         const readAt = readTimes.get(alert.id);
         const isRead = readAt !== undefined && (!since || readAt >= since);
@@ -285,6 +291,26 @@ export class NotificationsService {
         createdAt: this.thisMorning(),
         targetUrl: '/dashboard/payments?view=suppliers',
       }));
+  }
+
+  /** New online orders that the shop has not confirmed yet (Module 22). */
+  private async orderAlerts(user: AuthUser): Promise<Alert[]> {
+    if (!hasPermission(user.role, 'orders.view')) return [];
+
+    const orders = await this.prisma.onlineOrder.findMany({
+      where: { status: 'PENDING' },
+      select: { id: true, orderNumber: true, customerName: true, fulfillment: true, createdAt: true },
+      orderBy: { createdAt: 'desc' },
+      take: ORDER_LIMIT,
+    });
+    return orders.map((order) => ({
+      id: `order-${order.id}`,
+      type: 'Order',
+      area: 'Storefront',
+      message: `New online order ${order.orderNumber} from ${order.customerName} (${order.fulfillment === 'PICKUP' ? 'pickup' : 'delivery'})`,
+      createdAt: `${localIsoDate(order.createdAt)}T${localTime(order.createdAt)}:00`,
+      targetUrl: `/dashboard/orders?id=${order.id}`,
+    }));
   }
 
   /** Important account events of the last 30 days: every account for the Owner, their own for the others. */

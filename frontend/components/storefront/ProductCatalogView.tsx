@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import {
   Search,
   SlidersHorizontal,
@@ -8,18 +8,10 @@ import {
 } from "lucide-react";
 
 import StorefrontProductCard from "./StorefrontProductCard";
-import {
-  isProductAvailable,
-} from "@/data/storefront/storefront";
-import { useStorefrontProducts } from "@/hooks/useProducts";
-import {
-  getCategoryTree,
-  getCategoryLabel,
-  getCategoryFamilyNames,
-  isCategoryPublic,
-  isCategoryNamePublic,
-} from "@/data/categories/categories";
-import { useCategories } from "@/hooks/useCategories";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { usePublicProductSearch } from "@/hooks/useProductSearch";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
+import { useGetPublicSearchFiltersQuery } from "@/redux/services/searchApi";
 
 type FilterKey =
   | "category"
@@ -65,18 +57,6 @@ export default function ProductCatalogView({
   initialCategory = "",
   initialSearch = "",
 }: Props) {
-  const categories = useCategories();
-  const storefrontProducts = useStorefrontProducts();
-
-  // Hidden products and products in inactive categories are not shown.
-  const products = useMemo(
-    () =>
-      storefrontProducts.filter((product) =>
-        isCategoryNamePublic(product.category, categories)
-      ),
-    [storefrontProducts, categories]
-  );
-
   const [search, setSearch] = useState(initialSearch);
 
   const [filters, setFilters] = useState<
@@ -102,98 +82,35 @@ export default function ProductCatalogView({
     setAvailability("All");
   }
 
-  // Generate options from actual product data.
+  // GET /api/public/search/filters: only values the shop entered on its products.
   // Missing agricultural attributes are never invented.
-  const options = useMemo(() => {
-    const result = {} as Record<FilterKey, string[]>;
+  const { data: choices } = useGetPublicSearchFiltersQuery();
+  const toOptions = (values: string[] = []) =>
+    values.map((value) => ({ value, label: value }));
 
-    for (const field of fields) {
-      result[field.key] = Array.from(
-        new Set(
-          products
-            .map((product) => product[field.key])
-            .filter(
-              (value): value is string =>
-                typeof value === "string" &&
-                value.trim().length > 0
-            )
-        )
-      ).sort((a, b) => a.localeCompare(b));
-    }
+  const options: Record<FilterKey, { value: string; label: string }[]> = {
+    category: (choices?.categories ?? []).map(({ name, label }) => ({ value: name, label })),
+    brand: toOptions(choices?.brands),
+    manufacturer: toOptions(choices?.manufacturers),
+    crop: toOptions(choices?.crops),
+    problem: toOptions(choices?.problems),
+    activeIngredient: toOptions(choices?.activeIngredients),
+    pack: toOptions(choices?.packs),
+  };
 
-    // Category options come from the category tree (parents followed by their subcategories).
-    result.category = getCategoryTree(categories)
-      .filter((category) => isCategoryPublic(category, categories))
-      .map((category) => category.name);
-
-    return result;
-  }, [products, categories]);
-
-  // Apply text search, category filters and availability.
-  const filteredProducts = useMemo(() => {
-    const query = search.trim().toLowerCase();
-
-    return products.filter((product) => {
-      const searchable = [
-        product.name,
-        product.pack,
-        product.sku,
-        product.barcode,
-        product.brand,
-        product.manufacturer,
-        product.category,
-        product.crop,
-        product.problem,
-        product.activeIngredient,
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
-
-      // Search by product, SKU, barcode, brand or attributes.
-      if (query && !searchable.includes(query)) {
-        return false;
-      }
-
-      // A parent category also matches products in its subcategories.
-      if (
-        filters.category &&
-        !getCategoryFamilyNames(filters.category, categories).includes(product.category)
-      ) {
-        return false;
-      }
-
-      // Apply the other selected filters.
-      for (const field of fields) {
-        const selected = filters[field.key];
-
-        if (
-          field.key !== "category" &&
-          selected &&
-          product[field.key] !== selected
-        ) {
-          return false;
-        }
-      }
-
-      // Availability filter (stock not held for other orders).
-      if (
-        availability === "In stock" &&
-        !isProductAvailable(product)
-      ) {
-        return false;
-      }
-
-      if (
-        availability === "Out of stock" &&
-        isProductAvailable(product)
-      ) {
-        return false;
-      }
-
-      return true;
-    });
-  }, [products, search, filters, availability, categories]);
+  // GET /api/public/search: the backend searches, filters and checks availability.
+  const query = useDebouncedValue(search.trim());
+  const { products, total, isLoading, error, endRef } = usePublicProductSearch({
+    q: query || undefined,
+    category: filters.category || undefined,
+    brand: filters.brand || undefined,
+    manufacturer: filters.manufacturer || undefined,
+    crop: filters.crop || undefined,
+    problem: filters.problem || undefined,
+    activeIngredient: filters.activeIngredient || undefined,
+    pack: filters.pack || undefined,
+    availability: availability === "All" ? undefined : availability,
+  });
 
   const activeFilters =
     Object.values(filters).filter(Boolean).length +
@@ -225,18 +142,11 @@ export default function ProductCatalogView({
                   : `All ${field.label.toLowerCase()}`}
               </option>
 
-              {options[field.key].map((value) => {
-                const category =
-                  field.key === "category"
-                    ? categories.find((item) => item.name === value)
-                    : undefined;
-
-                return (
-                  <option key={value} value={value}>
-                    {category ? getCategoryLabel(category, categories) : value}
-                  </option>
-                );
-              })}
+              {options[field.key].map(({ value, label }) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
             </select>
           </label>
         ))}
@@ -297,6 +207,7 @@ export default function ProductCatalogView({
 
           <input
             type="search"
+            maxLength={120}
             value={search}
             onChange={(event) =>
               setSearch(event.target.value)
@@ -354,13 +265,13 @@ export default function ProductCatalogView({
         >
           <div className="mb-4 flex items-center justify-between gap-3">
             <p className="text-xs text-[#718075]">
-              {filteredProducts.length} products found
+              {isLoading ? "Loading products..." : `${total} products found`}
             </p>
           </div>
 
-          {filteredProducts.length > 0 ? (
+          {isLoading ? null : products.length > 0 && !error ? (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-              {filteredProducts.map((product) => (
+              {products.map((product) => (
                 <StorefrontProductCard
                   key={product.id}
                   product={product}
@@ -375,11 +286,13 @@ export default function ProductCatalogView({
               />
 
               <h2 className="text-base font-semibold">
-                No matching products
+                {error ? "Products could not be loaded" : "No matching products"}
               </h2>
 
               <p className="mt-2 text-sm text-[#718075]">
-                Try another search or clear the selected filters.
+                {error
+                  ? getApiErrorMessage(error)
+                  : "Try another search or clear the selected filters."}
               </p>
 
               <button
@@ -391,6 +304,9 @@ export default function ProductCatalogView({
               </button>
             </div>
           )}
+
+          {/* Scrolling near this point loads the next products. */}
+          <div ref={endRef} />
         </section>
       </div>
 

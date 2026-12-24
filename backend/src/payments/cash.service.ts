@@ -209,6 +209,7 @@ export class CashService {
           paymentMethod: true,
           paidAmount: true,
           discount: true,
+          deliveryFee: true,
           status: true,
           cancelledAt: true,
           items: { select: { quantity: true, unitPrice: true } },

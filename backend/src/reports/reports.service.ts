@@ -504,6 +504,7 @@ export class ReportsService {
         customerName: true,
         paymentMethod: true,
         discount: true,
+        deliveryFee: true,
         items: {
           select: {
             productId: true,

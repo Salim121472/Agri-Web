@@ -47,6 +47,7 @@ const saleSelect = {
   dueDate: true,
   status: true,
   discount: true,
+  deliveryFee: true,
   paidAmount: true,
   paymentMethod: true,
   cancelledAt: true,

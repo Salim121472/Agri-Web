@@ -1,11 +1,13 @@
 import { Injectable } from '@nestjs/common';
 
 import { InventoryService } from '../inventory/inventory.service';
+import { reservedUnits, withoutReserved } from '../orders/stock-reservation';
 import { dateFromIso, todayIso } from '../payments/payments.dates';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProductsService } from '../products/products.service';
+import { SettingsService } from '../settings/settings.service';
 import type { PublicStockQuery } from './dto/storefront.dto';
-import { DEFAULT_STOCK_DISPLAY, toPublicStock } from './public-stock';
+import { toPublicStock } from './public-stock';
 
 const FEATURED_LIMIT = 8;
 const FEATURED_FALLBACK = 3;
@@ -20,7 +22,9 @@ const POPULAR_DAYS = 30;
  * This adds what the website still needs: stock for visitors and the homepage sections.
  *
  * - Which products are public is decided in one place only: ProductsService.listPublic().
- * - Stock is the same figure as Inventory (Module 7): units in batches that are not expired.
+ * - Stock is the same figure as Inventory (Module 7): units in batches that are not expired,
+ *   minus the units reserved for open online orders (Module 22).
+ * - How stock is shown (status, approximate or exact) is the Owner's choice in Settings (Module 24).
  * - Sales numbers, costs, batches and (unless allowed) quantities are never sent.
  */
 @Injectable()
@@ -29,6 +33,7 @@ export class StorefrontService {
     private readonly prisma: PrismaService,
     private readonly products: ProductsService,
     private readonly inventory: InventoryService,
+    private readonly settings: SettingsService,
   ) {}
 
   /** Stock of every public product, or of one. A hidden product answers "not found", like its page. */
@@ -37,12 +42,16 @@ export class StorefrontService {
       ? new Set([(await this.products.publicDetails(query.productId)).id])
       : new Set((await this.products.listPublic({})).map((product) => product.id));
 
-    const rows = await this.inventory.stock({ productId: query.productId });
-    return rows
+    const [rows, reserved, display] = await Promise.all([
+      this.inventory.stock({ productId: query.productId }),
+      reservedUnits(this.prisma),
+      this.settings.publicStockDisplay(),
+    ]);
+    return withoutReserved(rows, reserved)
       .filter((row) => publicIds.has(row.productId))
       .map((row) => ({
         productId: row.productId,
-        ...toPublicStock(row.sellable, row.state, DEFAULT_STOCK_DISPLAY),
+        ...toPublicStock(row.sellable, row.state, display),
       }));
   }
 

@@ -3,6 +3,7 @@ import { CreditLedgerController } from '../credit-ledger/credit-ledger.controlle
 import { CustomersController } from '../customers/customers.controller';
 import { ExpensesController } from '../expenses/expenses.controller';
 import { InventoryController } from '../inventory/inventory.controller';
+import { OrdersController } from '../orders/orders.controller';
 import { CashController } from '../payments/cash.controller';
 import { formatMoney, isoFromDate } from '../payments/payments.dates';
 import { SupplierPaymentsController } from '../payments/supplier-payments.controller';
@@ -246,6 +247,34 @@ audit(SalesController.prototype.cancel, {
     event: 'Sale cancelled',
     entityId: response.id,
     details: `${response.invoiceNumber} of ${response.customerName} (${money(response.total)}): ${response.cancelReason ?? 'no reason'}`,
+  }),
+});
+
+// Online orders (Module 22)
+audit(OrdersController.prototype.cancel, {
+  entity: 'Online order',
+  describe: ({ response }) => ({
+    event: 'Online order cancelled',
+    entityId: response.id,
+    details: `${response.orderNumber} of ${response.customerName} (${money(response.total)}): ${response.cancelReason ?? 'no reason'}`,
+  }),
+});
+
+// Order fulfillment (Module 23)
+audit(OrdersController.prototype.recordPayment, {
+  entity: 'Online order',
+  describe: ({ response }) => ({
+    event: 'Online order payment received',
+    entityId: response.id,
+    details: `${response.orderNumber} of ${response.customerName}: ${money(response.total)} (${response.paymentMethod}), reference ${response.paymentReference ?? 'none'}`,
+  }),
+});
+audit(OrdersController.prototype.returnOrder, {
+  entity: 'Online order',
+  describe: ({ response }) => ({
+    event: 'Online order returned',
+    entityId: response.id,
+    details: `${response.orderNumber} of ${response.customerName}, invoice ${response.invoiceNumber ?? 'none'} (${money(response.total)}): ${response.cancelReason ?? 'no reason'}`,
   }),
 });
 

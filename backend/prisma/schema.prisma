@@ -96,6 +96,9 @@ model User {
 
   /// Module 19: audited actions of this user.
   auditLogs AuditLog[]
+
+  /// Module 22: steps of online orders this user recorded.
+  onlineOrderEvents OnlineOrderEvent[]
 }
 
 // ─── Module 1: sessions, one-time tokens, MFA recovery codes ─────────────────
@@ -328,6 +331,9 @@ model Product {
 
   /// Module 14: returned lines of this product.
   returnItems ReturnItem[]
+
+  /// Module 22: online order lines for this product.
+  onlineOrderItems OnlineOrderItem[]
 
   @@index([categoryId])
   @@index([brandId])
@@ -615,6 +621,8 @@ model Sale {
   /// Customer name at the time of sale ("Walk-in customer" when there is none).
   customerName  String
   discount      Decimal           @default(0) @db.Decimal(12, 2)
+  /// Delivery charge of an online order (Module 23). 0 for sales at the counter.
+  deliveryFee   Decimal           @default(0) @db.Decimal(12, 2)
   paymentMethod SalePaymentMethod
   /// Money taken at the counter. Cash / bank / card sales: the whole total.
   /// Credit sales: the part paid now; the rest goes to the credit ledger (Module 12).
@@ -639,6 +647,9 @@ model Sale {
 
   /// Module 14: customer returns made from this invoice.
   returns Return[]
+
+  /// Module 23: the online order this sale came from.
+  onlineOrder OnlineOrder?
 
   @@index([saleDate])
   @@index([customerId, saleDate])
@@ -679,12 +690,165 @@ model SaleItemBatch {
   @@index([batchId])
 }
 
-// ─── Module 24 (started here): business profile ──────────────────────────────
+// ─── Module 22: Cart & Online Orders ─────────────────────────────────────────
 
-/// Single row (id = 1). Module 24 adds the remaining business settings.
+/// The first five are open: they reserve stock. The last three are finished.
+enum OnlineOrderStatus {
+  PENDING
+  CONFIRMED
+  PREPARING
+  READY_FOR_PICKUP
+  SHIPPED
+  DELIVERED
+  CANCELLED
+  RETURNED
+}
+
+enum FulfillmentType {
+  PICKUP
+  DELIVERY
+}
+
+/// COD = pay when receiving the order, at the door or in the shop. ONLINE = by a payment link.
+enum OnlinePaymentMethod {
+  COD
+  BANK_TRANSFER
+  ONLINE
+}
+
+enum OnlinePaymentStatus {
+  UNPAID
+  PAID
+  REFUNDED
+}
+
+/// One order from the website. Never deleted: it is cancelled instead. While it is open its units
+/// are reserved, but they stay in the stock ledger until the order is handed over (Module 23).
+/// Subtotal and total are calculated from the lines, never stored.
+model OnlineOrder {
+  id              String              @id @default(uuid())
+  /// e.g. "ORD-00001". Given by the API.
+  orderNumber     String              @unique
+  status          OnlineOrderStatus   @default(PENDING)
+  customerName    String
+  /// As typed, e.g. "0300 1234567".
+  phone           String
+  /// Digits only, always starting with 0, so "+92 300 1234567" finds the same orders.
+  phoneNormalized String
+  /// Always saved in lowercase.
+  email           String?
+  fulfillment     FulfillmentType
+  /// Delivery orders only.
+  address         String?
+  paymentMethod   OnlinePaymentMethod
+  paymentStatus   OnlinePaymentStatus @default(UNPAID)
+  /// Set by the shop when it confirms a delivery order (Module 23).
+  deliveryFee     Decimal             @default(0) @db.Decimal(12, 2)
+  /// Written by the customer.
+  notes           String?
+  /// Bank or payment reference, when a bank transfer or online payment arrived (Module 23).
+  paymentReference  String?
+  /// Every item was picked, checked and packed (Module 23).
+  packed            Boolean             @default(false)
+  /// Delivery orders: filled in when the parcel is shipped (Module 23).
+  courier           String?
+  trackingReference String?
+  /// The sale created when the order was handed over (Module 23).
+  saleId          String?             @unique
+  sale            Sale?               @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  /// Why the order was cancelled or returned.
+  cancelReason    String?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  items  OnlineOrderItem[]
+  events OnlineOrderEvent[]
+
+  @@index([status, createdAt])
+  @@index([phoneNormalized])
+  @@index([createdAt])
+}
+
+/// One product line. The price is the product's selling price when the order was placed.
+model OnlineOrderItem {
+  id          String      @id @default(uuid())
+  orderId     String
+  order       OnlineOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId   String
+  product     Product     @relation(fields: [productId], references: [id], onDelete: Restrict)
+  /// Product name and pack when the order was placed.
+  productName String
+  quantity    Int
+  unitPrice   Decimal     @db.Decimal(12, 2)
+  sortOrder   Int         @default(0)
+
+  @@index([orderId, sortOrder])
+  @@index([productId])
+}
+
+/// Status history of an order: one row per step, never edited or deleted.
+model OnlineOrderEvent {
+  id        String      @id @default(uuid())
+  orderId   String
+  order     OnlineOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  /// e.g. "Order placed", "Confirmed", "Cancelled".
+  event     String
+  note      String?
+  /// Empty when the customer did it.
+  userId    String?
+  user      User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  createdAt DateTime    @default(now())
+
+  @@index([orderId, createdAt])
+}
+
+// ─── Module 24: Settings & Business Profile ──────────────────────────────────
+
+/// How much customers may know about stock on the public website (Module 20).
+enum PublicStockDisplay {
+  /// "In stock", "Low stock" or "Out of stock".
+  STATUS
+  /// "10+ available".
+  APPROXIMATE
+  /// "37 available".
+  EXACT
+}
+
+/// The shop's settings. Single row (id = 1), created when the Owner signs up. Empty text = not set.
 model BusinessSetting {
-  id        Int      @id @default(1)
-  shopName  String
+  id       Int    @id @default(1)
+  shopName String
+  tagline  String @default("")
+  /// Logo and homepage banner picture: a path on the website or a full URL (file storage is added later).
+  logoUrl      String @default("")
+  heroImageUrl String @default("")
+
+  address       String @default("")
+  phone         String @default("")
+  whatsapp      String @default("")
+  email         String @default("")
+  website       String @default("")
+  facebookUrl   String @default("")
+  businessHours String @default("")
+
+  currency          String  @default("PKR")
+  /// Invoice numbers look like "INV-000001".
+  invoicePrefix     String  @default("INV")
+  /// The next invoice gets this number, or the last used number + 1 when that is higher.
+  nextInvoiceNumber Int     @default(1)
+  receiptFooter     String  @default("Thank you for shopping with us.")
+  /// Percent, 0–100.
+  defaultTaxRate    Decimal @default(0) @db.Decimal(5, 2)
+
+  /// Suggested low-stock level for new products.
+  defaultLowStock Int   @default(10)
+  /// Days before expiry, lowest first, e.g. [30, 60].
+  expiryAlertDays Int[] @default([30, 60])
+
+  publicStockDisplay PublicStockDisplay @default(STATUS)
+  /// Suggested delivery fee for online orders. Staff can change it per order.
+  defaultDeliveryFee Decimal            @default(300) @db.Decimal(12, 2)
+
   updatedAt DateTime @updatedAt
 }
 

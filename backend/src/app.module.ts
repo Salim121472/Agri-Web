@@ -21,6 +21,7 @@ import { ExpensesModule } from './expenses/expenses.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { MailModule } from './mail/mail.module';
 import { NotificationsModule } from './notifications/notifications.module';
+import { OrdersModule } from './orders/orders.module';
 import { PaymentsModule } from './payments/payments.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { ProductsModule } from './products/products.module';
@@ -28,7 +29,9 @@ import { PurchasesModule } from './purchases/purchases.module';
 import { ReportsModule } from './reports/reports.module';
 import { ReturnsModule } from './returns/returns.module';
 import { SalesModule } from './sales/sales.module';
+import { SearchModule } from './search/search.module';
 import { SecurityEventsModule } from './security-events/security-events.module';
+import { SettingsModule } from './settings/settings.module';
 import { StorefrontModule } from './storefront/storefront.module';
 import { SuppliersModule } from './suppliers/suppliers.module';
 import { UsersModule } from './users/users.module';
@@ -114,6 +117,15 @@ import { UsersModule } from './users/users.module';
 
     // Module 20
     StorefrontModule,
+
+    // Module 21
+    SearchModule,
+
+    // Module 22
+    OrdersModule,
+
+    // Module 24
+    SettingsModule,
   ],
   controllers: [AppController],
   providers: [

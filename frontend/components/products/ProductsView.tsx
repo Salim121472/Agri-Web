@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import {
     Package,
     Plus,
@@ -25,10 +25,14 @@ import {
     getProductStatusTone,
     getWebsiteStatus,
     type Product,
+    type StockState,
 } from "@/data/products/products";
-import { useProducts } from "@/hooks/useProducts";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { useStaffProductSearch } from "@/hooks/useProductSearch";
 import { useAuthSession } from "@/hooks/useAuthSession";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
 import { useSetProductStatusMutation } from "@/redux/services/productsApi";
+import { useGetStaffSearchFiltersQuery } from "@/redux/services/searchApi";
 
 import EmptyState from "@/components/ui/EmptyState";
 
@@ -125,7 +129,6 @@ export default function ProductsView({
     initialBrand = "All",
     initialManufacturer = "All",
 }: Props) {
-    const products = useProducts();
     const { can } = useAuthSession();
     const canManage = can("products.manage");
     const [search, setSearch] = useState("");
@@ -179,57 +182,24 @@ export default function ProductsView({
         ]
         : columns;
 
-    const categories = useMemo(
-        () => [
-            "All",
-            ...Array.from(new Set(products.map((item) => item.category))),
-        ],
-        [products]
-    );
+    // GET /api/search/filters: the choices of the filter lists.
+    const { data: choices } = useGetStaffSearchFiltersQuery();
+    const categories = ["All", ...(choices?.categories ?? []).map((item) => item.name)];
+    const brands = ["All", ...(choices?.brands ?? [])];
+    const manufacturers = ["All", ...(choices?.manufacturers ?? [])];
 
-    const brands = useMemo(
-        () => [
-            "All",
-            ...Array.from(new Set(products.map((item) => item.brand).filter(Boolean))),
-        ],
-        [products]
-    );
-
-    const manufacturers = useMemo(
-        () => [
-            "All",
-            ...Array.from(new Set(products.map((item) => item.manufacturer).filter(Boolean))),
-        ],
-        [products]
-    );
-
-    const filteredProducts = useMemo(() => {
-        const query = search.trim().toLowerCase();
-
-        return products.filter((product) => {
-            const searchableText = [
-                product.name,
-                product.sku,
-                product.brand,
-                product.category,
-                product.barcode,
-                product.manufacturer,
-                product.activeIngredient,
-            ]
-                .join(" ")
-                .toLowerCase();
-
-            return (
-                (!query || searchableText.includes(query)) &&
-                (category === "All" || product.category === category) &&
-                (status === "All" || getProductListStatus(product) === status)
-                && (brand === "All" || product.brand === brand)
-                && (manufacturer === "All" || product.manufacturer === manufacturer)
-            );
-        });
-    }, [products, search, category, status, brand, manufacturer]);
-
-
+    // GET /api/search: the backend searches and filters. "Inactive" is the record status, the others are stock states.
+    const query = useDebouncedValue(search.trim());
+    const { products: filteredProducts, total, isLoading, error, endRef } = useStaffProductSearch({
+        q: query || undefined,
+        category: category === "All" ? undefined : category,
+        brand: brand === "All" ? undefined : brand,
+        manufacturer: manufacturer === "All" ? undefined : manufacturer,
+        isActive: status === "All" ? undefined : status !== "Inactive",
+        availability: status === "All" || status === "Inactive" ? undefined : (status as StockState),
+    });
+    // Without filters: how many products the shop has.
+    const { total: allProducts } = useStaffProductSearch({});
 
     return (
         <div className="space-y-7">
@@ -350,6 +320,7 @@ export default function ProductsView({
                         />
                         <input
                             type="search"
+                            maxLength={120}
                             value={search}
                             onChange={(event) => setSearch(event.target.value)}
                             placeholder="Search by product, SKU, barcode, brand, active ingredient..."
@@ -362,9 +333,9 @@ export default function ProductsView({
                     <p className="text-xs text-[#718075]">
                         Showing{" "}
                         <span className="font-bold text-[#1E5A3B]">
-                            {filteredProducts.length}
+                            {total}
                         </span>{" "}
-                        of {products.length} products
+                        of {allProducts} products
                     </p>
 
                     <span className="flex items-center gap-2 text-xs text-[#849087]">
@@ -377,10 +348,16 @@ export default function ProductsView({
                 </div>
 
 
-                {filteredProducts.length === 0 ? (
+                {isLoading ? (
+                    <p className="text-sm text-[#718075]">Loading products...</p>
+                ) : filteredProducts.length === 0 || error ? (
                     <EmptyState
-                        title="No products match your filters"
-                        description="Try adjusting your search or filters, or add a new product to your catalog."
+                        title={error ? "Products could not be loaded" : "No products match your filters"}
+                        description={
+                            error
+                                ? getApiErrorMessage(error)
+                                : "Try adjusting your search or filters, or add a new product to your catalog."
+                        }
                         icon={Package}
                         secondaryAction={
                             <button
@@ -505,6 +482,9 @@ export default function ProductsView({
                         )}
                     </>
                 )}
+
+                {/* Scrolling near this point loads the next products. */}
+                <div ref={endRef} />
             </section>
 
             <div className="flex items-center justify-between gap-3 border-t border-[#E1E5DD] pt-5">
@@ -512,7 +492,7 @@ export default function ProductsView({
                     Product Management · Agribusiness
                 </p>
                 <span className="flex items-center gap-1 text-xs text-[#819083]">
-                    Saved in this browser (demo)
+                    Saved in the database
                     <ArrowUpRight size={13} />
                 </span>
             </div>

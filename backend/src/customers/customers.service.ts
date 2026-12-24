@@ -233,6 +233,7 @@ export class CustomersService {
         customerId: true,
         saleDate: true,
         discount: true,
+        deliveryFee: true,
         paidAmount: true,
         paymentMethod: true,
         items: { select: { quantity: true, unitPrice: true } },

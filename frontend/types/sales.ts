@@ -39,6 +39,9 @@ export type ApiSale = {
   customerArea?: string;
   items: ApiSaleItem[];
   discount: number;
+  /** Delivery charge and order number, only for the sale of an online order (Module 23). */
+  deliveryFee?: number;
+  orderNumber?: string;
   paymentMethod: SalePaymentMethod;
   paidAmount: number;
   dueDate?: string;

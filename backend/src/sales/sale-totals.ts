@@ -16,6 +16,8 @@ type LineAmounts = {
 type SaleAmounts = {
   items: LineAmounts[];
   discount: Amount;
+  /** Delivery charge of an online order (Module 23), 0 at the counter. */
+  deliveryFee: Amount;
 };
 
 /** Rounds to paisa (2 decimals), so 0.1 + 0.2 style errors never show. */
@@ -26,9 +28,14 @@ export function saleSubtotal(items: LineAmounts[]) {
   return roundMoney(items.reduce((total, item) => total + item.quantity * Number(item.unitPrice), 0));
 }
 
-/** What the customer pays: subtotal − discount (never below zero). */
-export function saleTotal(sale: SaleAmounts) {
+/** Value of the products: subtotal − discount (never below zero), without the delivery fee. */
+export function saleGoodsValue(sale: Pick<SaleAmounts, 'items' | 'discount'>) {
   return roundMoney(Math.max(0, saleSubtotal(sale.items) - Number(sale.discount)));
+}
+
+/** What the customer pays: products + delivery fee. */
+export function saleTotal(sale: SaleAmounts) {
+  return roundMoney(saleGoodsValue(sale) + Number(sale.deliveryFee));
 }
 
 /** Cost of goods sold, from the batch costs used (FEFO). */

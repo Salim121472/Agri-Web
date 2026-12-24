@@ -17,6 +17,7 @@ import {
 import { useAuthSession } from "@/hooks/useAuthSession";
 import { useCategories } from "@/hooks/useCategories";
 import { useBrands } from "@/hooks/useBrands";
+import { useBusinessSettings } from "@/hooks/useBusinessSettings";
 import { useProducts, useProductsLoading } from "@/hooks/useProducts";
 import { logAudit } from "@/data/audit-logs/auditLogs";
 import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
@@ -25,8 +26,6 @@ import {
   useUpdateProductMutation,
 } from "@/redux/services/productsApi";
 import type { ApiProduct } from "@/types/products";
-
-import { getBusinessSettings } from "@/data/settings/businessSettings";
 
 type ProductFormValues = {
   name: string;
@@ -134,6 +133,7 @@ export default function AddProductForm({ productId }: Props) {
   const { brands, manufacturers } = useBrands();
   const products = useProducts();
   const productsLoading = useProductsLoading();
+  const { defaultLowStock } = useBusinessSettings();
 
   // POST /api/products (new) and PATCH /api/products/:id (edit).
   const [createProduct, { isLoading: creating }] = useCreateProductMutation();
@@ -149,7 +149,7 @@ export default function AddProductForm({ productId }: Props) {
     existing
       ? toFormValues(existing)
            : // New products start with the default low-stock level from Business Settings.
-        { ...emptyValues, lowStockLevel: String(getBusinessSettings().defaultLowStock) }
+        { ...emptyValues, lowStockLevel: String(defaultLowStock) }
   );
   const [isActive, setIsActive] = useState(existing?.isActive ?? true);
   const [isPublished, setIsPublished] = useState(existing?.isPublished ?? false);
@@ -167,6 +167,15 @@ export default function AddProductForm({ productId }: Props) {
     setIsPublished(existing.isPublished);
     setIsFeatured(existing.isFeatured ?? false);
     setLabelVerified(existing.labelVerified);
+  }
+
+  // The default low-stock level can also arrive a moment later. A level the user typed is kept.
+  const [filledLowStock, setFilledLowStock] = useState(defaultLowStock);
+  if (filledLowStock !== defaultLowStock) {
+    setFilledLowStock(defaultLowStock);
+    if (!productId && values.lowStockLevel === String(filledLowStock)) {
+      setValues({ ...values, lowStockLevel: String(defaultLowStock) });
+    }
   }
 
   // Purchase cost is hidden from roles without cost access (e.g. Inventory Staff).

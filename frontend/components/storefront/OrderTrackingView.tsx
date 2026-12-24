@@ -5,14 +5,12 @@ import Link from "next/link";
 import { CheckCircle2, Circle, PackageSearch } from "lucide-react";
 
 import {
-  orderStore,
-  findOrderForCustomer,
   getOrderSubtotal,
   getOrderTotal,
   formatOrderCurrency,
-  type OnlineOrder,
 } from "@/data/orders/orders";
-import { useLocalStore } from "@/hooks/useLocalStore";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
+import { useTrackOrderMutation } from "@/redux/services/ordersApi";
 
 const inputClass =
   "h-11 w-full rounded-lg border border-[#DCE4DC] bg-white px-3 text-sm outline-none focus:border-[#1E5A3B] focus:ring-2 focus:ring-[#1E5A3B]/10";
@@ -24,26 +22,15 @@ const steps = {
 };
 
 export default function OrderTrackingView({ initialOrder = "" }: { initialOrder?: string }) {
-  const orders = useLocalStore(orderStore);
+  // POST /api/public/orders/track: the order appears only when number and phone belong together.
+  const [trackOrder, { data: order, error: trackError, isLoading: searching }] = useTrackOrderMutation();
+  const error = trackError ? getApiErrorMessage(trackError) : "";
   const [orderNumber, setOrderNumber] = useState(initialOrder);
   const [phone, setPhone] = useState("");
-  const [foundId, setFoundId] = useState<string | null>(null);
-  const [error, setError] = useState("");
-
-  // Read the order live, so status changes made by the shop show up straight away.
-  const order: OnlineOrder | undefined = orders.find((item) => item.id === foundId);
 
   function handleSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError("");
-
-    const match = findOrderForCustomer(orders, orderNumber, phone);
-    if (!match) {
-      setFoundId(null);
-      setError("No order found with this order number and phone number.");
-      return;
-    }
-    setFoundId(match.id);
+    void trackOrder({ orderNumber: orderNumber.trim(), phone: phone.trim() });
   }
 
   const done = new Set(order?.history.map((entry) => entry.event));
@@ -65,7 +52,7 @@ export default function OrderTrackingView({ initialOrder = "" }: { initialOrder?
           <span className="mb-2 block text-xs font-semibold text-[#68776C]">Phone *</span>
           <input required type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="0300 1234567" className={inputClass} />
         </label>
-        <button type="submit" className="h-11 self-end rounded-lg bg-[#1E5A3B] px-6 text-sm font-semibold text-white hover:bg-[#174A31]">
+        <button type="submit" disabled={searching} className="h-11 self-end rounded-lg bg-[#1E5A3B] px-6 text-sm font-semibold text-white hover:bg-[#174A31]">
           Track
         </button>
       </form>

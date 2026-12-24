@@ -1,0 +1,24 @@
+-- CreateEnum
+CREATE TYPE "PublicStockDisplay" AS ENUM ('STATUS', 'APPROXIMATE', 'EXACT');
+
+-- AlterTable: only adds columns with a default, so the saved shop name stays.
+ALTER TABLE "BusinessSetting"
+ADD COLUMN "tagline" TEXT NOT NULL DEFAULT '',
+ADD COLUMN "logoUrl" TEXT NOT NULL DEFAULT '',
+ADD COLUMN "heroImageUrl" TEXT NOT NULL DEFAULT '',
+ADD COLUMN "address" TEXT NOT NULL DEFAULT '',
+ADD COLUMN "phone" TEXT NOT NULL DEFAULT '',
+ADD COLUMN "whatsapp" TEXT NOT NULL DEFAULT '',
+ADD COLUMN "email" TEXT NOT NULL DEFAULT '',
+ADD COLUMN "website" TEXT NOT NULL DEFAULT '',
+ADD COLUMN "facebookUrl" TEXT NOT NULL DEFAULT '',
+ADD COLUMN "businessHours" TEXT NOT NULL DEFAULT '',
+ADD COLUMN "currency" TEXT NOT NULL DEFAULT 'PKR',
+ADD COLUMN "invoicePrefix" TEXT NOT NULL DEFAULT 'INV',
+ADD COLUMN "nextInvoiceNumber" INTEGER NOT NULL DEFAULT 1,
+ADD COLUMN "receiptFooter" TEXT NOT NULL DEFAULT 'Thank you for shopping with us.',
+ADD COLUMN "defaultTaxRate" DECIMAL(5,2) NOT NULL DEFAULT 0,
+ADD COLUMN "defaultLowStock" INTEGER NOT NULL DEFAULT 10,
+ADD COLUMN "expiryAlertDays" INTEGER[] DEFAULT ARRAY[30, 60]::INTEGER[],
+ADD COLUMN "publicStockDisplay" "PublicStockDisplay" NOT NULL DEFAULT 'STATUS',
+ADD COLUMN "defaultDeliveryFee" DECIMAL(12,2) NOT NULL DEFAULT 300;

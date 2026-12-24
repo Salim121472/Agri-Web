@@ -21,7 +21,7 @@ import {
 import { SupplierPaymentsService } from '../payments/supplier-payments.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { purchaseSubtotal } from '../purchases/purchase-totals';
-import { saleSubtotal, saleTotal } from '../sales/sale-totals';
+import { saleGoodsValue, saleSubtotal, saleTotal } from '../sales/sale-totals';
 import { SALES_LOCK } from '../sales/sales.service';
 import { hasPermission } from '../users/permissions';
 import type {
@@ -477,10 +477,11 @@ export class ReturnsService {
 
       const allocations = sale.items.flatMap((item) => item.allocations.map((part) => ({ item, part })));
       const stock = await this.batchStock(db, allocations.map(({ part }) => part.batchId));
-      const total = saleTotal(sale);
+      // The delivery fee of an online order (Module 23) is not part of the products' value, so it is not returned.
+      const goodsValue = saleGoodsValue(sale);
       const subtotal = saleSubtotal(sale.items);
-      const priceShare = subtotal > 0 ? total / subtotal : 1;
-      const paid = sale.paymentMethod === 'CREDIT' ? Number(sale.paidAmount) : total;
+      const priceShare = subtotal > 0 ? goodsValue / subtotal : 1;
+      const paid = sale.paymentMethod === 'CREDIT' ? Number(sale.paidAmount) : saleTotal(sale);
       const refunded = this.totalValue(
         returns.filter((item) => item.resolution === 'REFUND').flatMap((item) => item.items),
       );
@@ -502,7 +503,7 @@ export class ReturnsService {
           exactUnitValue: Number(item.unitPrice) * priceShare,
           unitCost: Number(part.unitCost),
         })),
-        goodsValue: total,
+        goodsValue,
         returnedValue: this.totalValue(returnedItems),
         refundable: Math.max(0, roundMoney(paid - refunded)),
       };

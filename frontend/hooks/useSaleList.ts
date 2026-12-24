@@ -47,6 +47,9 @@ export function useSaleList() {
         })),
       })),
       discount: sale.discount,
+      // Sales of delivered online orders (Module 23).
+      deliveryFee: sale.deliveryFee,
+      orderNumber: sale.orderNumber,
       paymentMethod: sale.paymentMethod,
       paidAmount: sale.paidAmount,
       dueDate: sale.dueDate,

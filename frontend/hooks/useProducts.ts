@@ -9,15 +9,15 @@ import {
 import { getProductStock } from "@/data/inventory/ledger";
 import { useAuthSession } from "@/hooks/useAuthSession";
 import { useInventory } from "@/hooks/useInventory";
-import { useLocalStore } from "@/hooks/useLocalStore";
-import { orderStore, getReservedQuantity } from "@/data/orders/orders";
 import { useGetBatchStockQuery } from "@/redux/services/batchesApi";
+import { useGetReservedStockQuery } from "@/redux/services/ordersApi";
 import {
   useGetProductsQuery,
   useGetPublicProductsQuery,
 } from "@/redux/services/productsApi";
 import { useGetPublicStockQuery } from "@/redux/services/storefrontApi";
 import type { BatchStockRow } from "@/types/batches";
+import type { ReservedStockRow } from "@/types/orders";
 import type { ApiProduct, PublicProduct } from "@/types/products";
 import type { PublicStockRow } from "@/types/storefront";
 
@@ -26,8 +26,9 @@ const NO_PRODUCTS: ApiProduct[] = [];
 const NO_PUBLIC_PRODUCTS: PublicProduct[] = [];
 const NO_STOCK: BatchStockRow[] = [];
 const NO_PUBLIC_STOCK: PublicStockRow[] = [];
+const NO_RESERVED: ReservedStockRow[] = [];
 
-/** A visitor's stock is loaded again when it is older than this (seconds). */
+/** A visitor's stock, and the reserved units for staff, are loaded again when older than this (seconds). */
 const PUBLIC_STOCK_MAX_AGE = 60;
 
 /**
@@ -64,7 +65,7 @@ function useProductsQuery() {
  * Stock fields of a product for a visitor. The API sends the text to show and, only when the
  * shop allows it, the real quantity. Without a quantity, MAX_ORDER_QUANTITY limits the cart.
  */
-function toVisitorStock(row: PublicStockRow | undefined) {
+export function toVisitorStock(row: PublicStockRow | undefined) {
   if (!row) return { stock: 0, lowStockLevel: 0, stockLabel: "Ask for availability" };
 
   const stock = row.available ? (row.quantity ?? MAX_ORDER_QUANTITY) : 0;
@@ -78,7 +79,8 @@ function toVisitorStock(row: PublicStockRow | undefined) {
  * - Other staff (Cashier, Accountant) cannot load the ledger, so they get the sellable
  *   total per product from GET /api/batches/stock, which only needs "products.view".
  * - Website visitors get "in stock or not" from GET /api/public/storefront/stock.
- * `reserved` is held by open online orders; `available` = stock − reserved.
+ * `reserved` is held by open online orders (GET /api/orders/reserved-stock); `available` = stock − reserved.
+ * For visitors the API has already taken the reserved units off the stock.
  */
 export function useProducts() {
   const { isStaff, staffProducts, publicProducts, publicStock } = useProductsQuery();
@@ -87,7 +89,12 @@ export function useProducts() {
   const needsStockTotals = isStaff && can("products.view") && !can("inventory.view");
   const stockQuery = useGetBatchStockQuery(undefined, { skip: !needsStockTotals });
   const stockTotals = needsStockTotals ? (stockQuery.data ?? NO_STOCK) : NO_STOCK;
-  const orders = useLocalStore(orderStore);
+  const needsReserved = isStaff && can("products.view");
+  const reservedQuery = useGetReservedStockQuery(undefined, {
+    skip: !needsReserved,
+    refetchOnMountOrArgChange: PUBLIC_STOCK_MAX_AGE,
+  });
+  const reservedRows = needsReserved ? (reservedQuery.data ?? NO_RESERVED) : NO_RESERVED;
 
   return useMemo(() => {
     const visitorStock = new Map(publicStock.map((row) => [row.productId, row]));
@@ -108,16 +115,17 @@ export function useProducts() {
           labelVerified: true,
         }));
 
+    const reservedUnits = new Map(reservedRows.map((row) => [row.productId, row.reserved]));
     const sellable = new Map(stockTotals.map((row) => [row.productId, row.sellable]));
 
     return products.map((product) => {
       const stock = isStaff
         ? getProductStock(inventory, product.id).sellable + (sellable.get(product.id) ?? 0)
         : product.stock;
-      const reserved = getReservedQuantity(orders, product.id);
+      const reserved = reservedUnits.get(product.id) ?? 0;
       return { ...product, stock, reserved, available: Math.max(0, stock - reserved) };
     });
-  }, [isStaff, staffProducts, publicProducts, publicStock, inventory, stockTotals, orders]);
+  }, [isStaff, staffProducts, publicProducts, publicStock, inventory, stockTotals, reservedRows]);
 }
 
 /** True until the product list has arrived (so screens do not show "Product not found" too early). */

@@ -25,11 +25,10 @@ import {
   type StorefrontProduct,
 } from "@/data/storefront/storefront";
 import { useStorefrontProducts } from "@/hooks/useProducts";
-import { useAuthSession } from "@/hooks/useAuthSession";
-import { useInventory } from "@/hooks/useInventory";
 import { useBusinessSettings } from "@/hooks/useBusinessSettings";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
+import { usePlaceOrderMutation } from "@/redux/services/ordersApi";
 import {
-  addOrder,
   orderPaymentMethods,
   type FulfillmentType,
   type OnlineOrder,
@@ -84,8 +83,8 @@ function getCartProblem(
 
 export default function CartOrderView() {
   const catalog = useStorefrontProducts();
-  const inventory = useInventory();
-  const { status } = useAuthSession();
+  // POST /api/public/orders
+  const [placeOrder, { isLoading: placing }] = usePlaceOrderMutation();
   const settings = useBusinessSettings();
   // Rendered in the browser only (see the cart page), so the saved cart can be read directly.
   const [cart, setCart] = useState<CartItem[]>(loadCart);
@@ -171,12 +170,12 @@ export default function CartOrderView() {
     );
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
     setConfirmation(null);
 
-    if (!ready) return;
+    if (!ready || placing) return;
 
     const problem = getCartProblem(cart, catalog);
 
@@ -213,19 +212,26 @@ export default function CartOrderView() {
       return;
     }
 
-    // Orders are still saved in this browser only, so the shop would never see a customer's order.
-    // Remove this check when online orders are connected to the API (Module 22).
-    if (status !== "signed-in") {
+    // The cart can be days old. The order uses today's prices, so the customer must see them first.
+    const updatedCart = cart.map((item) => ({
+      ...item,
+      price: getCatalogProduct(item.productId, catalog)?.price ?? item.price,
+    }));
+    const changed = updatedCart.filter((item, index) => item.price !== cart[index].price);
+    if (changed.length > 0) {
+      updateCart(updatedCart);
       setError(
-        `Online ordering is not open yet. Please send your order on WhatsApp or call ${settings.phone}.`
+        `The price has changed: ${changed
+          .map((item) => `${item.name} is now ${formatStorefrontPrice(item.price)}`)
+          .join(", ")}. Please check your order and place it again.`
       );
       return;
     }
 
-    // Prices come from the current catalog, not from the saved cart.
-    // addOrder checks stock again and reserves it for this order.
-    const result = addOrder(
-      {
+    // The API checks the stock again, reserves it for this order and gives the order number.
+    let order: OnlineOrder;
+    try {
+      order = await placeOrder({
         customerName: customerName.trim(),
         phone: phone.trim(),
         email: email.trim() || undefined,
@@ -238,16 +244,11 @@ export default function CartOrderView() {
         notes: notes.trim() || undefined,
         items: cart.map((item) => ({
           productId: item.productId,
-          productName: item.name,
           quantity: item.quantity,
-          unitPrice: getCatalogProduct(item.productId, catalog)!.price,
         })),
-      },
-      inventory
-    );
-
-    if ("error" in result) {
-      setError(result.error);
+      }).unwrap();
+    } catch (orderError) {
+      setError(getApiErrorMessage(orderError));
       return;
     }
 
@@ -258,7 +259,7 @@ export default function CartOrderView() {
     setEmail("");
     setDeliveryAddress("");
     setNotes("");
-    setConfirmation(result.order);
+    setConfirmation(order);
   }
 
   return (
@@ -634,7 +635,7 @@ export default function CartOrderView() {
 
             <button
               type="submit"
-              disabled={!ready || cart.length === 0}
+              disabled={!ready || placing || cart.length === 0}
               className="h-11 w-full rounded-lg bg-[#1E5A3B] px-4 text-sm font-semibold text-white hover:bg-[#174A31] disabled:cursor-not-allowed disabled:opacity-50"
             >
               Place order

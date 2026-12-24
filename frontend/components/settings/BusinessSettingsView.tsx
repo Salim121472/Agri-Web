@@ -17,36 +17,17 @@ import {
 } from "lucide-react";
 
 import {
-  getBusinessSettings,
-  saveBusinessSettings,
   publicStockDisplayOptions,
   type BusinessSettings,
   type PublicStockDisplay,
 } from "@/data/settings/businessSettings";
-import { logAudit } from "@/data/audit-logs/auditLogs";
 import { useAuthSession } from "@/hooks/useAuthSession";
-
-/** Readable names for the audit log. */
-const fieldLabels: Partial<Record<keyof BusinessSettings, string>> = {
-  shopName: "shop name",
-  tagline: "tagline",
-  address: "address",
-  phone: "phone",
-  whatsapp: "WhatsApp",
-  email: "email",
-  businessHours: "business hours",
-  logoUrl: "logo",
-  website: "website",
-  facebookUrl: "Facebook",
-  publicStockDisplay: "public stock display",
-  invoicePrefix: "invoice prefix",
-  nextInvoiceNumber: "next invoice number",
-  receiptFooter: "receipt footer",
-  defaultLowStock: "default low stock",
-  expiryAlertDays: "expiry alert windows",
-  defaultTaxRate: "tax rate",
-  defaultDeliveryFee: "delivery fee",
-};
+import { useBusinessSettings } from "@/hooks/useBusinessSettings";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
+import {
+  useGetSettingsQuery,
+  useUpdateSettingsMutation,
+} from "@/redux/services/settingsApi";
 
 const inputClass =
   "h-11 w-full rounded-lg border border-[#DCE4DC] bg-white px-3 text-sm text-[#192B20] outline-none transition focus:border-[#1E5A3B] focus:ring-2 focus:ring-[#1E5A3B]/10";
@@ -95,15 +76,31 @@ function SettingsSection({
 
 /** Owner-only form (the page needs the settings.manage permission). Rendered in the browser only. */
 export default function BusinessSettingsView() {
-  const { session, can } = useAuthSession();
+  const { can } = useAuthSession();
+  const placeholder = useBusinessSettings();
+
+  // GET /api/settings and PATCH /api/settings.
+  const { data: savedSettings, error: loadError } = useGetSettingsQuery();
+  const [updateSettings] = useUpdateSettingsMutation();
+
+  // What the database had when the form was filled. Undefined until it arrives.
+  const [loaded, setLoaded] = useState(savedSettings);
 
   const [settings, setSettings] =
-    useState<BusinessSettings>(getBusinessSettings);
+    useState<BusinessSettings>(savedSettings ?? placeholder);
 
   const [expiryDaysText, setExpiryDaysText] =
-    useState(() => getBusinessSettings().expiryAlertDays.join(", "));
+    useState(settings.expiryAlertDays.join(", "));
 
-  const ready = can("settings.manage");
+  // After a page reload the settings arrive a moment later: fill the form once they do.
+  if (savedSettings && !loaded) {
+    setLoaded(savedSettings);
+    setSettings(savedSettings);
+    setExpiryDaysText(savedSettings.expiryAlertDays.join(", "));
+  }
+
+  // Nothing can be saved before the saved settings are in the form.
+  const ready = can("settings.manage") && loaded !== undefined;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -155,11 +152,11 @@ export default function BusinessSettingsView() {
     return [...numbers].sort((a, b) => a - b);
   }
 
-  function handleSubmit(
+  async function handleSubmit(
     event: FormEvent<HTMLFormElement>
   ) {
     event.preventDefault();
-    if (!ready || saving) return;
+    if (!ready || !loaded || saving) return;
 
     setError("");
     setSuccess("");
@@ -307,28 +304,18 @@ export default function BusinessSettingsView() {
     setSaving(true);
 
     try {
-      const previous = getBusinessSettings();
-      const changed = (Object.keys(fieldLabels) as (keyof BusinessSettings)[]).filter(
-        (key) => JSON.stringify(previous[key]) !== JSON.stringify(updated[key])
+      // Only the changed settings are sent. The backend writes them to the audit log.
+      const changed = (Object.keys(updated) as (keyof BusinessSettings)[]).filter(
+        (key) => JSON.stringify(loaded[key]) !== JSON.stringify(updated[key])
       );
 
-      saveBusinessSettings(updated);
-      setSettings(updated);
-      setExpiryDaysText(alertDays.join(", "));
-
-      // Configuration changes are audited (Module 24).
       if (changed.length > 0) {
-        logAudit(
-          session?.name ?? "Unknown",
-          "Business settings changed",
-          changed
-            .map((key) =>
-              key === "invoicePrefix" || key === "nextInvoiceNumber" || key === "defaultTaxRate"
-                ? `${fieldLabels[key]}: ${String(previous[key])} → ${String(updated[key])}`
-                : fieldLabels[key]
-            )
-            .join(", ")
-        );
+        const saved = await updateSettings(
+          Object.fromEntries(changed.map((key) => [key, updated[key]]))
+        ).unwrap();
+        setLoaded(saved);
+        setSettings(saved);
+        setExpiryDaysText(saved.expiryAlertDays.join(", "));
       }
 
       setSuccess(
@@ -336,10 +323,8 @@ export default function BusinessSettingsView() {
           ? "Settings saved. The website, receipts and new invoices now use them."
           : "No changes to save."
       );
-    } catch {
-      setError(
-        "Unable to save the business settings."
-      );
+    } catch (saveError) {
+      setError(getApiErrorMessage(saveError));
     } finally {
       setSaving(false);
     }
@@ -798,12 +783,12 @@ export default function BusinessSettingsView() {
         </SettingsSection>
 
         {/* Feedback */}
-        {error && (
+        {(error || (loadError && !loaded)) && (
           <p
             role="alert"
             className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700"
           >
-            {error}
+            {error || getApiErrorMessage(loadError)}
           </p>
         )}
 
@@ -840,8 +825,7 @@ export default function BusinessSettingsView() {
 
       <p className="pb-3 text-xs leading-6 text-[#87948A]">
         Only the Owner can open this page. Every saved change
-        is written to the audit log. Settings are kept in this
-        browser until the backend is connected.
+        is written to the audit log.
       </p>
     </div>
   );

@@ -89,6 +89,7 @@ export class DashboardService {
         select: {
           saleDate: true,
           discount: true,
+          deliveryFee: true,
           items: {
             select: {
               productId: true,
@@ -109,6 +110,7 @@ export class DashboardService {
           createdAt: true,
           customerName: true,
           discount: true,
+          deliveryFee: true,
           paymentMethod: true,
           status: true,
           items: { select: { quantity: true, unitPrice: true } },

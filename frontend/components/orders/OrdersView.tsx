@@ -6,21 +6,26 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Search, ArrowLeft, PackageCheck } from "lucide-react";
 
 import {
-  orderStore,
   orderStatuses,
   getOrderSubtotal,
   getOrderTotal,
   getNextStatuses,
-  getAvailableQuantity,
   formatOrderCurrency,
   type OrderStatus,
 } from "@/data/orders/orders";
-import { changeOrderStatus, recordOrderPayment, setOrderPacked } from "@/data/orders/fulfillment";
 import { todayISO } from "@/data/inventory/ledger";
-import { useLocalStore } from "@/hooks/useLocalStore";
-import { useInventory } from "@/hooks/useInventory";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
+import { useOrders } from "@/hooks/useOrders";
+import { useProducts } from "@/hooks/useProducts";
 import { useAuthSession } from "@/hooks/useAuthSession";
 import { useBusinessSettings } from "@/hooks/useBusinessSettings";
+import {
+  useCancelOrderMutation,
+  useRecordOrderPaymentMutation,
+  useReturnOrderMutation,
+  useSetOrderPackedMutation,
+  useUpdateOrderStatusMutation,
+} from "@/redux/services/ordersApi";
 
 const inputClass =
   "h-10 rounded-lg border border-[#DCE4DC] bg-white px-3 text-sm outline-none focus:border-[#1E5A3B]";
@@ -55,12 +60,18 @@ export default function OrdersView() {
   const searchParams = useSearchParams();
   const selectedId = searchParams.get("id");
 
-  // Orders placed on the website appear here at once (shared browser store).
-  const orders = useLocalStore(orderStore);
-  const inventory = useInventory();
+  // Orders placed on the website: GET /api/orders and GET /api/orders/:id.
+  const { orders, selectedOrder, isLoading, error: loadError } = useOrders(selectedId);
+  // POST /api/orders/:id/cancel, /return, /status, /packed and /payment
+  const [cancelOrder, { isLoading: cancelling }] = useCancelOrderMutation();
+  const [returnOrder, { isLoading: returning }] = useReturnOrderMutation();
+  const [updateOrderStatus, { isLoading: updating }] = useUpdateOrderStatusMutation();
+  const [setOrderPacked, { isLoading: packing }] = useSetOrderPackedMutation();
+  const [recordOrderPayment, { isLoading: paying }] = useRecordOrderPaymentMutation();
+  const saving = cancelling || returning || updating || packing || paying;
+  const products = useProducts();
   const settings = useBusinessSettings();
-  const { session, can } = useAuthSession();
-  const user = session?.name ?? "Unknown";
+  const { can } = useAuthSession();
 
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
@@ -72,7 +83,18 @@ export default function OrdersView() {
   const [reason, setReason] = useState("");
   const [paymentReference, setPaymentReference] = useState("");
 
-  const selectedOrder = orders.find((order) => order.id === selectedId);
+  // Another order was opened: what was typed for the last one must not be saved on this one.
+  const [openedId, setOpenedId] = useState(selectedId);
+  if (openedId !== selectedId) {
+    setOpenedId(selectedId);
+    setMessage("");
+    setError("");
+    setDeliveryFee(null);
+    setCourier("");
+    setTracking("");
+    setReason("");
+    setPaymentReference("");
+  }
 
   const filteredOrders = useMemo(() => {
     const search = query.trim().toLowerCase();
@@ -103,18 +125,30 @@ export default function OrdersView() {
     setError("");
   }
 
-  function updateStatus(nextStatus: OrderStatus) {
-    if (!selectedOrder) return;
+  async function updateStatus(nextStatus: OrderStatus) {
+    if (!selectedOrder || saving || nextStatus === "Pending") return;
     resetFeedback();
 
-    const result = changeOrderStatus(selectedOrder.id, nextStatus, user, {
-      deliveryFee: Number(deliveryFee ?? settings.defaultDeliveryFee),
-      courier,
-      trackingReference: tracking,
-      reason,
-    });
+    const { id, fulfillment } = selectedOrder;
+    const fee = deliveryFee ?? String(settings.defaultDeliveryFee);
 
-    if (result) return setError(result);
+    try {
+      if (nextStatus === "Cancelled" || nextStatus === "Returned") {
+        if (reason.trim().length < 5) return setError("Please enter a clear reason.");
+        const reverse = nextStatus === "Cancelled" ? cancelOrder : returnOrder;
+        await reverse({ id, reason: reason.trim() }).unwrap();
+      } else {
+        await updateOrderStatus({
+          id,
+          status: nextStatus,
+          // Only what this step needs. An empty delivery fee is refused by the API, not saved as 0.
+          ...(nextStatus === "Confirmed" && fulfillment === "Delivery" && fee.trim() ? { deliveryFee: Number(fee) } : {}),
+          ...(nextStatus === "Shipped" ? { courier: courier.trim(), trackingReference: tracking.trim() } : {}),
+        }).unwrap();
+      }
+    } catch (statusError) {
+      return setError(getApiErrorMessage(statusError));
+    }
 
     setReason("");
     setMessage(
@@ -128,20 +162,39 @@ export default function OrdersView() {
     );
   }
 
-  function handlePayment() {
-    if (!selectedOrder) return;
+  async function handlePacked(packed: boolean) {
+    if (!selectedOrder || saving) return;
     resetFeedback();
-    const result = recordOrderPayment(selectedOrder.id, paymentReference, user);
-    if (result) return setError(result);
+    try {
+      await setOrderPacked({ id: selectedOrder.id, packed }).unwrap();
+    } catch (packError) {
+      setError(getApiErrorMessage(packError));
+    }
+  }
+
+  async function handlePayment() {
+    if (!selectedOrder || saving) return;
+    resetFeedback();
+    try {
+      await recordOrderPayment({ id: selectedOrder.id, reference: paymentReference.trim() }).unwrap();
+    } catch (paymentError) {
+      return setError(getApiErrorMessage(paymentError));
+    }
     setPaymentReference("");
     setMessage("Payment recorded.");
   }
 
   if (selectedId) {
+    if (isLoading) return <p className="text-sm text-[#718075]">Loading order...</p>;
+
     if (!selectedOrder) {
       return (
         <div className="space-y-4">
-          <h1 className="text-xl font-semibold">Order not found</h1>
+          <h1 className="text-xl font-semibold">
+            {loadError && "status" in loadError && loadError.status !== 404 && loadError.status !== 400
+              ? getApiErrorMessage(loadError)
+              : "Order not found"}
+          </h1>
           <button type="button" onClick={() => router.push("/dashboard/orders")} className="text-sm text-[#1E5A3B]">
             Back to orders
           </button>
@@ -257,7 +310,8 @@ export default function OrdersView() {
               <tbody>
                 {selectedOrder.items.map((item) => {
                   // Stock not held by other open orders (this order's own reservation is counted as its own).
-                  const available = getAvailableQuantity(inventory, orders, item.productId, selectedOrder.id);
+                  const product = products.find((entry) => entry.id === item.productId);
+                  const available = product ? Math.max(0, product.stock - Math.max(0, product.reserved - item.quantity)) : 0;
                   return (
                     <tr key={item.productId} className="border-t border-[#EDF0EC]">
                       <td className="px-4 py-4">{item.productName}</td>
@@ -265,7 +319,7 @@ export default function OrdersView() {
                       <td className="px-4 py-4">{formatOrderCurrency(item.unitPrice)}</td>
                       <td className="px-4 py-4">{formatOrderCurrency(item.quantity * item.unitPrice)}</td>
                       <td className={`px-4 py-4 text-xs font-semibold ${available >= item.quantity ? "text-[#287B4B]" : "text-[#B42318]"}`}>
-                        {isOpen ? (available >= item.quantity ? `OK · ${available} available` : `Short · only ${available} available`) : ""}
+                        {isOpen && product ? (available >= item.quantity ? `OK · ${available} available` : `Short · only ${available} available`) : ""}
                       </td>
                     </tr>
                   );
@@ -310,7 +364,7 @@ export default function OrdersView() {
               <input
                 type="checkbox"
                 checked={Boolean(selectedOrder.packed)}
-                onChange={(e) => setOrderPacked(selectedOrder.id, e.target.checked, user)}
+                onChange={(e) => handlePacked(e.target.checked)}
                 className="h-5 w-5 accent-[#1E5A3B]"
               />
               <PackageCheck size={18} className="text-[#1E5A3B]" />
@@ -465,7 +519,9 @@ export default function OrdersView() {
 
               {filteredOrders.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="py-12 text-center text-sm text-[#718075]">No matching orders found.</td>
+                  <td colSpan={6} className="py-12 text-center text-sm text-[#718075]">
+                    {isLoading ? "Loading orders..." : loadError ? getApiErrorMessage(loadError) : "No matching orders found."}
+                  </td>
                 </tr>
               )}
             </tbody>
@@ -474,8 +530,7 @@ export default function OrdersView() {
       </section>
 
       <p className="text-xs text-[#87948A]">
-        Orders are saved in this browser until the backend is connected. Open orders reserve stock so the
-        POS and website cannot sell the same units twice.
+        Open orders reserve stock so the POS and website cannot sell the same units twice.
       </p>
     </div>
   );

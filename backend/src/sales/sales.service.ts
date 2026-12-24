@@ -5,8 +5,10 @@ import type { AuthUser } from '../common/auth-user';
 import { CreditLedgerService } from '../credit-ledger/credit-ledger.service';
 import type { SalePaymentMethod, SaleStatus } from '../generated/prisma/enums';
 import { Prisma } from '../generated/prisma/client';
+import { reservedUnits } from '../orders/stock-reservation';
 import { PAYMENTS_LOCK } from '../payments/payments.dates';
 import { PrismaService } from '../prisma/prisma.service';
+import { nextInvoiceNumber } from '../settings/invoice-number';
 import { hasPermission } from '../users/permissions';
 import type {
   CancelSaleDto,
@@ -55,9 +57,28 @@ const saleInclude = {
   customer: { select: { phone: true, area: true } },
   cashier: { select: { name: true } },
   cancelledBy: { select: { name: true } },
+  onlineOrder: { select: { orderNumber: true } },
 } satisfies Prisma.SaleInclude;
 
 type SaleRecord = Prisma.SaleGetPayload<{ include: typeof saleInclude }>;
+
+type SaleLineToWrite = {
+  productId: string;
+  productName: string;
+  quantity: number;
+  unitPrice: number;
+  /** The batches the units come from (FEFO). */
+  allocations: NonNullable<Awaited<ReturnType<BatchesService['allocateFefo']>>>;
+};
+
+/** What a delivered online order becomes a sale with (Module 23). */
+type OrderSale = {
+  orderNumber: string;
+  customerName: string;
+  deliveryFee: number;
+  paymentMethod: SalePaymentMethod;
+  lines: Omit<SaleLineToWrite, 'allocations'>[];
+};
 
 /**
  * Module 11 — POS & Sales.
@@ -67,10 +88,13 @@ type SaleRecord = Prisma.SaleGetPayload<{ include: typeof saleInclude }>;
  * - Completing a sale takes the stock at once from non-expired batches in FEFO order
  *   (earliest expiry first) and writes one SALE row per batch in the stock ledger.
  *   Expired batches are never sold, and a quantity above sellable stock is refused.
+ *   Units reserved for open online orders (Module 22) are refused too.
  * - Credit (udhaar) sales need a real, active customer and must stay within the
  *   customer's credit limit. The unpaid part is what the credit ledger (Module 12) collects.
  * - Sales are never deleted. Cancelling (needs "sales.cancel") puts the stock back on the
  *   same batches with SALE_CANCELLED rows, and the credit amount no longer counts.
+ * - A delivered online order (Module 23) becomes a sale too, with its delivery fee. That sale is
+ *   reversed by returning the order, not by cancelling the sale.
  * - Cash cannot be taken or refunded on a cash day that is already closed (Module 13).
  *   Bank, card and unpaid credit sales do not touch the till, so they still work.
  * - Subtotal, total, cost and profit are calculated from the lines, never stored.
@@ -200,6 +224,9 @@ export class SalesService {
           }
         }
 
+        // Units reserved for open online orders (Module 22) cannot be sold at the counter.
+        const reserved = await reservedUnits(tx, [...quantities.keys()]);
+
         // Stock: FEFO from non-expired batches. Refuses quantities above sellable stock.
         const allocated: { line: (typeof lines)[number]; allocations: NonNullable<Awaited<ReturnType<BatchesService['allocateFefo']>>> }[] = [];
         for (const line of lines) {
@@ -211,15 +238,22 @@ export class SalesService {
                 (stock.expired > 0 ? ' Expired batches cannot be sold.' : ''),
             );
           }
+
+          const held = reserved.get(line.product.id) ?? 0;
+          if (held > 0) {
+            const { sellable } = await this.batches.getProductStock(line.product.id, tx);
+            if (line.quantity > sellable - held) {
+              throw new BadRequestException(
+                `Only ${Math.max(0, sellable - held)} units of ${line.product.name} ${line.product.packSize} available (${held} reserved for online orders).`,
+              );
+            }
+          }
           allocated.push({ line, allocations });
         }
 
-        const count = await tx.sale.count();
-        const invoiceNumber = `INV-${String(count + 1).padStart(6, '0')}`;
-
-        const sale = await tx.sale.create({
-          data: {
-            invoiceNumber,
+        const sale = await this.writeSale(
+          tx,
+          {
             saleDate: this.dateFromIso(today),
             customerId: customer?.id ?? null,
             customerName: customer?.name ?? WALK_IN,
@@ -228,39 +262,16 @@ export class SalesService {
             paidAmount,
             dueDate: isCredit && dto.dueDate ? this.dateFromIso(dto.dueDate) : null,
             notes: dto.notes || null,
-            cashierId: user.id,
-            items: {
-              create: allocated.map(({ line, allocations }, index) => ({
-                productId: line.product.id,
-                productName: `${line.product.name} ${line.product.packSize}`,
-                quantity: line.quantity,
-                unitPrice: line.unitPrice,
-                sortOrder: index,
-                allocations: {
-                  create: allocations.map((part) => ({
-                    batchId: part.batchId,
-                    quantity: part.quantity,
-                    unitCost: part.unitCost,
-                  })),
-                },
-              })),
-            },
           },
-        });
-
-        // One SALE row per batch used: stock out (negative).
-        await tx.inventoryTransaction.createMany({
-          data: allocated.flatMap(({ line, allocations }) =>
-            allocations.map((part) => ({
-              type: 'SALE' as const,
-              productId: line.product.id,
-              batchId: part.batchId,
-              quantity: -part.quantity,
-              reference: invoiceNumber,
-              recordedById: user.id,
-            })),
-          ),
-        });
+          allocated.map(({ line, allocations }) => ({
+            productId: line.product.id,
+            productName: `${line.product.name} ${line.product.packSize}`,
+            quantity: line.quantity,
+            unitPrice: line.unitPrice,
+            allocations,
+          })),
+          user,
+        );
 
         return sale.id;
       },
@@ -282,49 +293,156 @@ export class SalesService {
     await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext(${SALES_LOCK}))`;
 
-      // Read again inside the lock: someone may have cancelled it meanwhile.
-      const sale = await tx.sale.findUniqueOrThrow({
-        where: { id },
-        include: { items: { include: { allocations: true } } },
-      });
-      if (sale.status !== 'COMPLETED') throw new BadRequestException('Only completed sales can be cancelled.');
-
-      // Returned items (Module 14) would come back to stock, and be paid back, twice.
-      const returns = await tx.return.count({ where: { saleId: id, status: { not: 'REJECTED' } } });
-      if (returns > 0) {
-        throw new BadRequestException(
-          'This invoice has returns. Handle the remaining items with a customer return instead of cancelling.',
-        );
-      }
-
-      // The refund leaves the till today, so today's cash day must still be open.
-      const paid = sale.paymentMethod === 'CREDIT' ? Number(sale.paidAmount) : saleTotal(sale);
-      if (this.tillCash(METHOD_LABELS[sale.paymentMethod], paid) > 0) await this.assertCashDayOpen(tx, this.todayIso());
-
-      await tx.inventoryTransaction.createMany({
-        data: sale.items.flatMap((item) =>
-          item.allocations.map((part) => ({
-            type: 'SALE_CANCELLED' as const,
-            productId: item.productId,
-            batchId: part.batchId,
-            quantity: part.quantity,
-            reference: sale.invoiceNumber,
-            reason: dto.reason,
-            recordedById: user.id,
-          })),
-        ),
-      });
-
-      await tx.sale.update({
-        where: { id },
-        data: { status: 'CANCELLED', cancelledById: user.id, cancelledAt: new Date(), cancelReason: dto.reason },
-      });
+      await this.cancelInTransaction(tx, id, dto.reason, user);
     });
 
     return this.details(id, user);
   }
 
+  // ─── Online orders (Module 23) ───────────────────────────────────────────
+
+  /**
+   * The sale of a delivered online order: the prices and delivery fee the customer agreed to, paid
+   * in full. Its units were reserved, so they are taken without the reservation check of a POS sale.
+   * Call it inside a transaction that holds SALES_LOCK.
+   */
+  async createFromOrder(tx: Prisma.TransactionClient, order: OrderSale, user: AuthUser) {
+    const today = this.todayIso();
+    const paidAmount = saleTotal({ items: order.lines, discount: 0, deliveryFee: order.deliveryFee });
+    if (this.tillCash(METHOD_LABELS[order.paymentMethod], paidAmount) > 0) await this.assertCashDayOpen(tx, today);
+
+    const lines: SaleLineToWrite[] = [];
+    for (const line of order.lines) {
+      const allocations = await this.batches.allocateFefo(line.productId, line.quantity, tx);
+      if (!allocations) {
+        const { sellable } = await this.batches.getProductStock(line.productId, tx);
+        throw new BadRequestException(`Not enough sellable stock for ${line.productName}: ${sellable} available.`);
+      }
+      lines.push({ ...line, allocations });
+    }
+
+    return this.writeSale(
+      tx,
+      {
+        saleDate: this.dateFromIso(today),
+        customerName: order.customerName,
+        deliveryFee: order.deliveryFee,
+        paymentMethod: order.paymentMethod,
+        paidAmount,
+        notes: `Online order ${order.orderNumber}`,
+      },
+      lines,
+      user,
+    );
+  }
+
+  /**
+   * The steps of cancel(), also used when a delivered online order comes back (fromOrder).
+   * Call it inside a transaction that holds SALES_LOCK.
+   */
+  async cancelInTransaction(
+    tx: Prisma.TransactionClient,
+    id: string,
+    reason: string,
+    user: AuthUser,
+    fromOrder = false,
+  ) {
+    // Read again inside the lock: someone may have cancelled it meanwhile.
+    const sale = await tx.sale.findUniqueOrThrow({
+      where: { id },
+      include: { items: { include: { allocations: true } }, onlineOrder: { select: { orderNumber: true } } },
+    });
+    if (sale.status !== 'COMPLETED') throw new BadRequestException('Only completed sales can be cancelled.');
+    if (sale.onlineOrder && !fromOrder) {
+      throw new BadRequestException(
+        `This sale came from online order ${sale.onlineOrder.orderNumber}. Mark the order Returned in Online Orders instead.`,
+      );
+    }
+
+    // Returned items (Module 14) would come back to stock, and be paid back, twice.
+    const returns = await tx.return.count({ where: { saleId: id, status: { not: 'REJECTED' } } });
+    if (returns > 0) {
+      throw new BadRequestException(
+        'This invoice has returns. Handle the remaining items with a customer return instead of cancelling.',
+      );
+    }
+
+    // The refund leaves the till today, so today's cash day must still be open.
+    const paid = sale.paymentMethod === 'CREDIT' ? Number(sale.paidAmount) : saleTotal(sale);
+    if (this.tillCash(METHOD_LABELS[sale.paymentMethod], paid) > 0) await this.assertCashDayOpen(tx, this.todayIso());
+
+    await tx.inventoryTransaction.createMany({
+      data: sale.items.flatMap((item) =>
+        item.allocations.map((part) => ({
+          type: 'SALE_CANCELLED' as const,
+          productId: item.productId,
+          batchId: part.batchId,
+          quantity: part.quantity,
+          reference: sale.invoiceNumber,
+          reason: reason,
+          recordedById: user.id,
+        })),
+      ),
+    });
+
+    await tx.sale.update({
+      where: { id },
+      data: { status: 'CANCELLED', cancelledById: user.id, cancelledAt: new Date(), cancelReason: reason },
+    });
+  }
+
   // ─── Helpers ─────────────────────────────────────────────────────────────
+
+  /** Saves the sale with its invoice number, and takes the units out of the chosen batches. */
+  private async writeSale(
+    tx: Prisma.TransactionClient,
+    data: Omit<Prisma.SaleUncheckedCreateInput, 'invoiceNumber' | 'cashierId' | 'items'>,
+    lines: SaleLineToWrite[],
+    user: AuthUser,
+  ) {
+    // Prefix and numbering come from Settings (Module 24). Safe here: only one sale runs at a time (SALES_LOCK).
+    const invoiceNumber = await nextInvoiceNumber(tx);
+
+    const sale = await tx.sale.create({
+      data: {
+        ...data,
+        invoiceNumber,
+        cashierId: user.id,
+        items: {
+          create: lines.map((line, index) => ({
+            productId: line.productId,
+            productName: line.productName,
+            quantity: line.quantity,
+            unitPrice: line.unitPrice,
+            sortOrder: index,
+            allocations: {
+              create: line.allocations.map((part) => ({
+                batchId: part.batchId,
+                quantity: part.quantity,
+                unitCost: part.unitCost,
+              })),
+            },
+          })),
+        },
+      },
+    });
+
+    // One SALE row per batch used: stock out (negative).
+    await tx.inventoryTransaction.createMany({
+      data: lines.flatMap((line) =>
+        line.allocations.map((part) => ({
+          type: 'SALE' as const,
+          productId: line.productId,
+          batchId: part.batchId,
+          quantity: -part.quantity,
+          reference: invoiceNumber,
+          recordedById: user.id,
+        })),
+      ),
+    });
+
+    return sale;
+  }
 
   /** Unpaid credit of one customer: credit sales + opening balance − payments (Module 12 credit ledger). */
   private async creditBalance(db: Prisma.TransactionClient, customerId: string) {
@@ -394,6 +512,9 @@ export class SalesService {
         })),
       })),
       discount: Number(sale.discount),
+      /** Online orders only (Module 23). */
+      ...(Number(sale.deliveryFee) > 0 ? { deliveryFee: Number(sale.deliveryFee) } : {}),
+      ...(sale.onlineOrder ? { orderNumber: sale.onlineOrder.orderNumber } : {}),
       paymentMethod: METHOD_LABELS[sale.paymentMethod],
       paidAmount: Number(sale.paidAmount),
       ...(sale.dueDate ? { dueDate: this.isoFromDate(sale.dueDate) } : {}),
