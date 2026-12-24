@@ -12,12 +12,9 @@ import {
 import { useCategories } from "@/hooks/useCategories";
 import { useBrands } from "@/hooks/useBrands";
 import { useStorefrontProducts } from "@/hooks/useProducts";
-import { useInventory } from "@/hooks/useInventory";
-import { useLocalStore } from "@/hooks/useLocalStore";
 import { useBusinessSettings } from "@/hooks/useBusinessSettings";
 import { getWhatsAppLink } from "@/data/settings/businessSettings";
-import { saleStore } from "@/data/sales/sales";
-import { getBatchRows, todayISO } from "@/data/inventory/ledger";
+import { useGetStorefrontSectionsQuery } from "@/redux/services/storefrontApi";
 import type { StorefrontProduct } from "@/data/storefront/storefront";
 
 const sectionClass = "mx-auto max-w-[1280px] px-4 sm:px-7";
@@ -123,38 +120,11 @@ type SectionKind = "featured" | "popular" | "new";
 
 /** Featured = ticked on the product form. Popular = most units sold in the last 30 days. New = most recently received stock. */
 function useSectionProductIds(kind: SectionKind) {
-  const sales = useLocalStore(saleStore);
-  const inventory = useInventory();
-  const storefrontProducts = useStorefrontProducts();
-  // Used only before anything is flagged / sold / received: the first catalog products.
-  const fallbackIds = storefrontProducts.map((product) => product.id);
+  // The API calculates all three (GET /api/public/storefront/sections); the request is sent only once.
+  const { data } = useGetStorefrontSectionsQuery();
+  if (!data) return [];
 
-  if (kind === "featured") {
-    const flagged = storefrontProducts.filter((product) => product.isFeatured).map((product) => product.id);
-    return flagged.length > 0 ? flagged.slice(0, 8) : fallbackIds.slice(0, 3);
-  }
-
-  if (kind === "popular") {
-    const since = new Date(`${todayISO()}T00:00:00Z`);
-    since.setUTCDate(since.getUTCDate() - 30);
-    const units = new Map<string, number>();
-
-    for (const sale of sales) {
-      if (sale.status !== "Completed" || sale.date < since.toISOString().slice(0, 10)) continue;
-      for (const item of sale.items) units.set(item.productId, (units.get(item.productId) ?? 0) + item.quantity);
-    }
-
-    const ranked = [...units.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
-    // Best sellers first, topped up with the shop's default picks.
-    return [...new Set([...ranked, ...fallbackIds])].slice(0, 4);
-  }
-
-  const recent = getBatchRows(inventory)
-    .filter((row) => row.balance > 0 && row.status !== "Expired")
-    .sort((a, b) => b.receivedDate.localeCompare(a.receivedDate))
-    .map((row) => row.productId);
-  const unique = [...new Set(recent)];
-  return unique.length > 0 ? unique.slice(0, 4) : fallbackIds.slice(0, 4);
+  return kind === "new" ? data.newArrivals : data[kind];
 }
 
 export function ProductSection({ title, kind }: { title: string; kind: SectionKind }) {

@@ -18,7 +18,7 @@ export default function StorefrontProductCard({
   product: StorefrontProduct;
 }) {
   const { publicStockDisplay } = useBusinessSettings();
-  const stockLabel = getPublicStockLabel(product.stock, product.lowStockLevel, publicStockDisplay);
+  const stockLabel = product.stockLabel ?? getPublicStockLabel(product.stock, product.lowStockLevel, publicStockDisplay);
   const lowOrOut = product.stock <= 0 ? "out" : product.stock <= product.lowStockLevel ? "low" : "ok";
   const url = `/shop/${encodeURIComponent(product.id)}`;
 

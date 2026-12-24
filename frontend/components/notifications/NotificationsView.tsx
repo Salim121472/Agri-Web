@@ -6,12 +6,16 @@ import { useSearchParams } from "next/navigation";
 import { Settings2, CheckCheck, ArrowLeft } from "lucide-react";
 
 import {
-  notificationPreferenceStore,
-  notificationReadStore,
+  defaultNotificationPreferences,
   type NotificationPreferences,
 } from "@/data/notifications/notifications";
-import { useLocalStore } from "@/hooks/useLocalStore";
-import { useLiveNotifications } from "@/hooks/useBusinessData";
+import { useNotifications } from "@/hooks/useNotifications";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
+import {
+  useMarkAllNotificationsReadMutation,
+  useMarkNotificationReadMutation,
+  useUpdateNotificationPreferencesMutation,
+} from "@/redux/services/notificationsApi";
 
 type StatusFilter = "All" | "Unread" | "Read";
 
@@ -20,36 +24,46 @@ export default function NotificationsView() {
   const isPreferences =
     searchParams.get("view") === "preferences";
 
-  // Alerts are built from current stock, batches, credit, payables and orders.
-  const notifications = useLiveNotifications();
-  const reads = useLocalStore(notificationReadStore);
-  const savedPreferences = useLocalStore(notificationPreferenceStore);
+  // Alerts, read marks and settings come from the API (Module 18).
+  const {
+    notifications,
+    unreadCount,
+    inAppEnabled,
+    preferences: savedPreferences,
+    isLoading,
+    error,
+  } = useNotifications();
+  const [markOne, { isLoading: isMarking }] = useMarkNotificationReadMutation();
+  const [markAll, { isLoading: isMarkingAll }] = useMarkAllNotificationsReadMutation();
+  const [updatePreferences, { isLoading: isSaving }] = useUpdateNotificationPreferencesMutation();
 
   const [draft, setDraft] =
     useState<NotificationPreferences | null>(null);
-  const preferences = draft ?? savedPreferences;
+  const preferences = draft ?? savedPreferences ?? defaultNotificationPreferences;
 
   const [filter, setFilter] =
     useState<StatusFilter>("All");
 
   const [message, setMessage] = useState("");
 
-  function markAsRead(id: string) {
-    notificationReadStore.save({
-      ...reads,
-      [id]: new Date().toISOString(),
-    });
+  /** POST /api/notifications/:id/read */
+  async function markAsRead(id: string) {
+    setMessage("");
+    try {
+      await markOne(id).unwrap();
+    } catch (markError) {
+      setMessage(getApiErrorMessage(markError));
+    }
   }
 
-  function markAllAsRead() {
-    const readAt = new Date().toISOString();
-    const updated = { ...reads };
-
-    notifications.forEach((notification) => {
-      updated[notification.id] ??= readAt;
-    });
-
-    notificationReadStore.save(updated);
+  /** POST /api/notifications/read-all */
+  async function markAllAsRead() {
+    setMessage("");
+    try {
+      await markAll().unwrap();
+    } catch (markError) {
+      setMessage(getApiErrorMessage(markError));
+    }
   }
 
   function updatePreference(
@@ -63,7 +77,8 @@ export default function NotificationsView() {
     setMessage("");
   }
 
-  function savePreferences() {
+  /** PATCH /api/notifications/preferences */
+  async function savePreferences() {
     if (
       !Number.isInteger(preferences.expiryDays) ||
       preferences.expiryDays < 1 ||
@@ -75,14 +90,14 @@ export default function NotificationsView() {
       return;
     }
 
-    notificationPreferenceStore.save(preferences);
-    setDraft(null);
-    setMessage("Preferences saved. The inbox now follows these settings.");
+    try {
+      await updatePreferences(preferences).unwrap();
+      setDraft(null);
+      setMessage("Preferences saved. The inbox now follows these settings.");
+    } catch (saveError) {
+      setMessage(getApiErrorMessage(saveError));
+    }
   }
-
-  const unreadCount = notifications.filter(
-    (notification) => !notification.readAt
-  ).length;
 
   const filteredNotifications = useMemo(() => {
     return notifications
@@ -239,6 +254,7 @@ export default function NotificationsView() {
           <div className="mt-6 flex flex-wrap gap-3">
             <button
               type="button"
+              disabled={!savedPreferences || isSaving}
               onClick={savePreferences}
               className="rounded-lg bg-[#1E5A3B] px-6 py-3 text-xs font-semibold text-white disabled:opacity-50"
             >
@@ -256,7 +272,7 @@ export default function NotificationsView() {
 
         <p className="text-xs text-[#718075]">
           Alert types switched off here are hidden from the inbox.
-          Email delivery needs the backend and is not sent yet.
+          Security alerts are always shown. No emails are sent yet.
         </p>
       </main>
     );
@@ -300,7 +316,7 @@ export default function NotificationsView() {
 
         <button
           type="button"
-          disabled={unreadCount === 0}
+          disabled={unreadCount === 0 || isMarkingAll}
           onClick={markAllAsRead}
           className="inline-flex h-10 items-center gap-2 rounded-lg border border-[#DCE4DC] px-4 text-xs font-semibold text-[#1E5A3B] disabled:opacity-50"
         >
@@ -381,6 +397,7 @@ export default function NotificationsView() {
                         {unread && (
                           <button
                             type="button"
+                            disabled={isMarking}
                             onClick={() =>
                               markAsRead(notification.id)
                             }
@@ -410,7 +427,15 @@ export default function NotificationsView() {
                     colSpan={5}
                     className="px-4 py-12 text-center text-sm text-[#718075]"
                   >
-                    No alerts. Everything looks fine.
+                    {error
+                      ? getApiErrorMessage(error)
+                      : isLoading
+                        ? "Loading notifications..."
+                        : filter !== "All" && notifications.length > 0
+                          ? `No ${filter.toLowerCase()} notifications.`
+                          : inAppEnabled
+                            ? "No alerts. Everything looks fine."
+                            : "In-app notifications are switched off in your preferences."}
                   </td>
                 </tr>
               )}
@@ -454,7 +479,7 @@ export default function NotificationsView() {
 
       <p className="text-xs text-[#87948A]">
         Alerts are generated from current stock, batches, credit,
-        supplier balances and online orders. An alert disappears
+        supplier balances and security events. An alert disappears
         once the problem is fixed. No emails are sent yet.
       </p>
     </main>

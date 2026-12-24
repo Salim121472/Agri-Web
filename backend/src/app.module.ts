@@ -5,25 +5,31 @@ import { JwtModule } from '@nestjs/jwt';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 
 import { AppController } from './app.controller';
+import { AuditLogsModule } from './audit-logs/audit-logs.module';
 import { AuthModule } from './auth/auth.module';
 import { BatchesModule } from './batches/batches.module';
 import { BrandsModule } from './brands/brands.module';
 import { CategoriesModule } from './categories/categories.module';
 import { CreditLedgerModule } from './credit-ledger/credit-ledger.module';
 import { CustomersModule } from './customers/customers.module';
+import { DashboardModule } from './dashboard/dashboard.module';
 import { AccessTokenGuard } from './common/guards/access-token.guard';
 import { PermissionsGuard } from './common/guards/permissions.guard';
 import { RolesGuard } from './common/guards/roles.guard';
 import { validateEnv } from './config/env.validation';
+import { ExpensesModule } from './expenses/expenses.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { MailModule } from './mail/mail.module';
+import { NotificationsModule } from './notifications/notifications.module';
 import { PaymentsModule } from './payments/payments.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { ProductsModule } from './products/products.module';
 import { PurchasesModule } from './purchases/purchases.module';
+import { ReportsModule } from './reports/reports.module';
 import { ReturnsModule } from './returns/returns.module';
 import { SalesModule } from './sales/sales.module';
 import { SecurityEventsModule } from './security-events/security-events.module';
+import { StorefrontModule } from './storefront/storefront.module';
 import { SuppliersModule } from './suppliers/suppliers.module';
 import { UsersModule } from './users/users.module';
 
@@ -90,6 +96,24 @@ import { UsersModule } from './users/users.module';
 
     // Module 14
     ReturnsModule,
+
+    // Module 15
+    ExpensesModule,
+
+    // Module 16
+    DashboardModule,
+
+    // Module 17
+    ReportsModule,
+
+    // Module 18
+    NotificationsModule,
+
+    // Module 19
+    AuditLogsModule,
+
+    // Module 20
+    StorefrontModule,
   ],
   controllers: [AppController],
   providers: [

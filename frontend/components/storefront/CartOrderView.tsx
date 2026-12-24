@@ -25,6 +25,7 @@ import {
   type StorefrontProduct,
 } from "@/data/storefront/storefront";
 import { useStorefrontProducts } from "@/hooks/useProducts";
+import { useAuthSession } from "@/hooks/useAuthSession";
 import { useInventory } from "@/hooks/useInventory";
 import { useBusinessSettings } from "@/hooks/useBusinessSettings";
 import {
@@ -84,6 +85,7 @@ function getCartProblem(
 export default function CartOrderView() {
   const catalog = useStorefrontProducts();
   const inventory = useInventory();
+  const { status } = useAuthSession();
   const settings = useBusinessSettings();
   // Rendered in the browser only (see the cart page), so the saved cart can be read directly.
   const [cart, setCart] = useState<CartItem[]>(loadCart);
@@ -207,6 +209,15 @@ export default function CartOrderView() {
     ) {
       setError(
         "Please enter a complete delivery address."
+      );
+      return;
+    }
+
+    // Orders are still saved in this browser only, so the shop would never see a customer's order.
+    // Remove this check when online orders are connected to the API (Module 22).
+    if (status !== "signed-in") {
+      setError(
+        `Online ordering is not open yet. Please send your order on WhatsApp or call ${settings.phone}.`
       );
       return;
     }

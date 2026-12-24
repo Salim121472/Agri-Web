@@ -12,7 +12,7 @@ import TrendChart from "@/components/ui/TrendChart";
 import StatusBadge from "@/components/ui/StatusBadge";
 import { quickActions } from "@/data/dashboard/dashboardData";
 import { formatCurrency, formatDate } from "@/lib/format";
-import { getSaleTotal } from "@/data/sales/sales";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
 import { useDashboardMetrics } from "@/hooks/useBusinessData";
 
 const icons: Record<string, LucideIcon> = {
@@ -101,7 +101,7 @@ export function BusinessOverview() {
 
   return (
     <section id="business-overview" className="scroll-mt-24">
-      <SectionHeading title="Business Overview" subtitle="Key performance indicators for today." />
+      <SectionHeading title="Business Overview" subtitle={m.error ? getApiErrorMessage(m.error) : m.isLoading ? "Loading today's figures..." : "Key performance indicators for today."} />
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {dashboardStats.map((stat) => {
           const Icon = icons[stat.icon];
@@ -145,7 +145,8 @@ export function SalesTrendCard() {
 }
 
 export function ExpiryAlertsCard() {
-  const expiryAlerts = useDashboardMetrics().expiring.slice(0, 4);
+  const m = useDashboardMetrics();
+  const expiryAlerts = m.expiring.slice(0, 4);
 
   return (
     <DashboardCard
@@ -158,7 +159,7 @@ export function ExpiryAlertsCard() {
       }
     >
       <p className="mb-4 text-xs text-[#78857B]">Batches in stock that expire within 60 days.</p>
-      {expiryAlerts.length === 0 && <p className="py-4 text-sm text-[#78857B]">No batches expiring soon.</p>}
+      {expiryAlerts.length === 0 && <p className="py-4 text-sm text-[#78857B]">{m.error ? getApiErrorMessage(m.error) : m.isLoading ? "Loading..." : "No batches expiring soon."}</p>}
       <div className="divide-y divide-[#EDF0EB]">
         {expiryAlerts.map((item) => {
           const urgent = item.days <= 30;
@@ -248,7 +249,7 @@ export function RecentSalesCard() {
                   <span className="block text-[10px] font-normal text-[#879288]">{formatDate(sale.date)}</span>
                 </td>
                 <td className="px-4 py-4 text-xs text-[#647368]">{sale.customerName}</td>
-                <td className="px-4 py-4 text-xs font-semibold text-[#233528]">{formatCurrency(getSaleTotal(sale))}</td>
+                <td className="px-4 py-4 text-xs font-semibold text-[#233528]">{formatCurrency(sale.total)}</td>
                 <td className="px-4 py-4">
                   <StatusBadge tone={sale.status === "Cancelled" ? "neutral" : sale.paymentMethod === "Credit" ? "warning" : "success"}>
                     {sale.status === "Cancelled" ? "Cancelled" : sale.paymentMethod}

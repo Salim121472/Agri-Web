@@ -85,6 +85,17 @@ model User {
   returnsCreated   Return[] @relation("ReturnCreatedBy")
   returnsCompleted Return[] @relation("ReturnCompletedBy")
   returnsRejected  Return[] @relation("ReturnRejectedBy")
+
+  /// Module 15: expenses this user recorded or reversed.
+  expensesRecorded Expense[] @relation("ExpenseRecordedBy")
+  expensesReversed Expense[] @relation("ExpenseReversedBy")
+
+  /// Module 18: alerts this user marked read, and their alert settings.
+  notificationReads      NotificationRead[]
+  notificationPreference NotificationPreference?
+
+  /// Module 19: audited actions of this user.
+  auditLogs AuditLog[]
 }
 
 // ─── Module 1: sessions, one-time tokens, MFA recovery codes ─────────────────
@@ -866,4 +877,107 @@ model ReturnItem {
   @@unique([returnId, productId, batchId])
   @@index([productId])
   @@index([batchId])
+}
+
+// ─── Module 15: Expenses ─────────────────────────────────────────────────────
+
+enum ExpenseCategory {
+  TRANSPORT
+  /// Electricity, water, gas, internet and phone.
+  UTILITIES
+  SALARIES
+  RENT
+  MAINTENANCE
+  DELIVERY
+  OTHER
+}
+
+/// A shop cost that is not stock (stock is a Purchase, Module 9). Used for net profit and the
+/// cash summary (Module 13). Never deleted or edited: a wrong expense is reversed (reversedAt)
+/// with a reason, and then stops counting.
+model Expense {
+  id            String          @id @default(uuid())
+  /// e.g. "EXP-0001". Given by the API.
+  reference     String          @unique
+  /// Shop's local date of the expense.
+  expenseDate   DateTime        @db.Date
+  category      ExpenseCategory
+  description   String
+  /// Always above zero.
+  amount        Decimal         @db.Decimal(12, 2)
+  method        PaymentMethod
+  notes         String?
+  /// Receipt file name, and its URL (file storage is added later).
+  receiptName   String?
+  receiptUrl    String?
+  recordedById  String?
+  recordedBy    User?           @relation("ExpenseRecordedBy", fields: [recordedById], references: [id], onDelete: SetNull)
+  reversedById  String?
+  reversedBy    User?           @relation("ExpenseReversedBy", fields: [reversedById], references: [id], onDelete: SetNull)
+  reversedAt    DateTime?
+  reverseReason String?
+  createdAt     DateTime        @default(now())
+
+  @@index([expenseDate])
+  @@index([category, expenseDate])
+}
+
+// ─── Module 18: Notifications & Alerts ───────────────────────────────────────
+// Alerts are not stored: they are built from stock, batches, credit, payables and security events.
+
+/// An alert one user has marked read. Rows of alerts that no longer exist are removed by the API.
+model NotificationRead {
+  userId  String
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// The id the API gives the alert, e.g. "expiry-<batch id>-30".
+  alertId String
+  readAt  DateTime @default(now())
+
+  @@id([userId, alertId])
+}
+
+/// Alert settings of one user. No row = the defaults.
+model NotificationPreference {
+  userId            String   @id
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Emails and the daily summary are sent once an email provider is connected.
+  emailEnabled      Boolean  @default(true)
+  inAppEnabled      Boolean  @default(true)
+  dailySummary      Boolean  @default(true)
+  lowStockAlerts    Boolean  @default(true)
+  expiryAlerts      Boolean  @default(true)
+  creditReminders   Boolean  @default(true)
+  supplierReminders Boolean  @default(true)
+  orderAlerts       Boolean  @default(true)
+  /// Warn about a batch this many days before it expires.
+  expiryDays        Int      @default(60)
+  updatedAt         DateTime @updatedAt
+}
+
+// ─── Module 19: Audit Logs ───────────────────────────────────────────────────
+
+/// One sensitive action: who did what to which record, with old and new values. Written by the
+/// API only (AuditInterceptor); no route edits or deletes it. Account events (logins, role
+/// changes, sessions) are in SecurityEvent and shown together with these.
+model AuditLog {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  /// Name at that time, kept even if the person is renamed later.
+  userName  String
+  /// e.g. "Product price changed".
+  event     String
+  /// Kind of record, e.g. "Product", and its id.
+  entity    String
+  entityId  String?
+  /// One readable line, e.g. "Crop Shield 500 ml: Selling price: 1,300 → 1,350".
+  details   String
+  /// [{ field, from, to }] for edits.
+  changes   Json?
+  ipAddress String?
+
+  @@index([createdAt])
+  @@index([entity, entityId])
+  @@index([userId, createdAt])
 }

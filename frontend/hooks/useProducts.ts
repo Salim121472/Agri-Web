@@ -1,7 +1,11 @@
 import { useMemo } from "react";
 
-import type { Product } from "@/data/products/products";
-import { getStorefrontProducts, type StorefrontProduct } from "@/data/storefront/storefront";
+import {
+  getStorefrontProducts,
+  LOW_STOCK_LABELS,
+  MAX_ORDER_QUANTITY,
+  type StorefrontProduct,
+} from "@/data/storefront/storefront";
 import { getProductStock } from "@/data/inventory/ledger";
 import { useAuthSession } from "@/hooks/useAuthSession";
 import { useInventory } from "@/hooks/useInventory";
@@ -12,18 +16,25 @@ import {
   useGetProductsQuery,
   useGetPublicProductsQuery,
 } from "@/redux/services/productsApi";
+import { useGetPublicStockQuery } from "@/redux/services/storefrontApi";
 import type { BatchStockRow } from "@/types/batches";
 import type { ApiProduct, PublicProduct } from "@/types/products";
+import type { PublicStockRow } from "@/types/storefront";
 
 /** Same empty list every render while loading, so screens do not re-render for nothing. */
 const NO_PRODUCTS: ApiProduct[] = [];
 const NO_PUBLIC_PRODUCTS: PublicProduct[] = [];
 const NO_STOCK: BatchStockRow[] = [];
+const NO_PUBLIC_STOCK: PublicStockRow[] = [];
+
+/** A visitor's stock is loaded again when it is older than this (seconds). */
+const PUBLIC_STOCK_MAX_AGE = 60;
 
 /**
  * Loads the products from the API.
  * Signed-in staff get every product (GET /api/products); visitors get only the
- * public ones (GET /api/public/products). Nothing is loaded until the session is known.
+ * public ones (GET /api/public/products) with their stock text (GET /api/public/storefront/stock).
+ * Nothing is loaded until the session is known.
  * Both hooks below call this, and RTK Query sends each request only once.
  */
 function useProductsQuery() {
@@ -34,13 +45,30 @@ function useProductsQuery() {
   const visitor = useGetPublicProductsQuery(undefined, {
     skip: status === "loading" || isStaff,
   });
+  const visitorStock = useGetPublicStockQuery(undefined, {
+    skip: status === "loading" || isStaff,
+    refetchOnMountOrArgChange: PUBLIC_STOCK_MAX_AGE,
+  });
 
   return {
     isStaff,
     staffProducts: staff.data ?? NO_PRODUCTS,
-    publicProducts: visitor.data ?? NO_PUBLIC_PRODUCTS,
-    isLoading: status === "loading" || (isStaff ? staff.isLoading : visitor.isLoading),
+    // Shown together with their stock, so a product never appears as "Out of stock" for a moment.
+    publicProducts: visitorStock.isLoading ? NO_PUBLIC_PRODUCTS : (visitor.data ?? NO_PUBLIC_PRODUCTS),
+    publicStock: visitorStock.data ?? NO_PUBLIC_STOCK,
+    isLoading: status === "loading" || (isStaff ? staff.isLoading : visitor.isLoading || visitorStock.isLoading),
   };
+}
+
+/**
+ * Stock fields of a product for a visitor. The API sends the text to show and, only when the
+ * shop allows it, the real quantity. Without a quantity, MAX_ORDER_QUANTITY limits the cart.
+ */
+function toVisitorStock(row: PublicStockRow | undefined) {
+  if (!row) return { stock: 0, lowStockLevel: 0, stockLabel: "Ask for availability" };
+
+  const stock = row.available ? (row.quantity ?? MAX_ORDER_QUANTITY) : 0;
+  return { stock, lowStockLevel: LOW_STOCK_LABELS.includes(row.label) ? stock : 0, stockLabel: row.label };
 }
 
 /**
@@ -49,10 +77,11 @@ function useProductsQuery() {
  * - Roles with "inventory.view" get it from the stock ledger (useInventory).
  * - Other staff (Cashier, Accountant) cannot load the ledger, so they get the sellable
  *   total per product from GET /api/batches/stock, which only needs "products.view".
+ * - Website visitors get "in stock or not" from GET /api/public/storefront/stock.
  * `reserved` is held by open online orders; `available` = stock − reserved.
  */
 export function useProducts() {
-  const { isStaff, staffProducts, publicProducts } = useProductsQuery();
+  const { isStaff, staffProducts, publicProducts, publicStock } = useProductsQuery();
   const inventory = useInventory();
   const { can } = useAuthSession();
   const needsStockTotals = isStaff && can("products.view") && !can("inventory.view");
@@ -61,7 +90,8 @@ export function useProducts() {
   const orders = useLocalStore(orderStore);
 
   return useMemo(() => {
-    const products: Product[] = isStaff
+    const visitorStock = new Map(publicStock.map((row) => [row.productId, row]));
+    const products: StorefrontProduct[] = isStaff
       ? staffProducts.map((product) => ({
           ...product,
           // Roles without "products.cost" do not receive the cost price.
@@ -72,8 +102,7 @@ export function useProducts() {
           ...product,
           barcode: "",
           costPrice: 0,
-          lowStockLevel: 0,
-          stock: 0,
+          ...toVisitorStock(visitorStock.get(product.id)),
           isActive: true,
           isPublished: true,
           labelVerified: true,
@@ -82,11 +111,13 @@ export function useProducts() {
     const sellable = new Map(stockTotals.map((row) => [row.productId, row.sellable]));
 
     return products.map((product) => {
-      const stock = getProductStock(inventory, product.id).sellable + (sellable.get(product.id) ?? 0);
+      const stock = isStaff
+        ? getProductStock(inventory, product.id).sellable + (sellable.get(product.id) ?? 0)
+        : product.stock;
       const reserved = getReservedQuantity(orders, product.id);
       return { ...product, stock, reserved, available: Math.max(0, stock - reserved) };
     });
-  }, [isStaff, staffProducts, publicProducts, inventory, stockTotals, orders]);
+  }, [isStaff, staffProducts, publicProducts, publicStock, inventory, stockTotals, orders]);
 }
 
 /** True until the product list has arrived (so screens do not show "Product not found" too early). */

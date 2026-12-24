@@ -7,7 +7,15 @@ import {
 export type StorefrontProduct = Product & {
   targetUse?: string;
   safetyInstructions?: string;
+  /** Stock text from the API, for visitors. Staff see the text calculated from the stock ledger. */
+  stockLabel?: string;
 };
+
+/** Most units of one product in a cart when the shop does not show its exact stock. */
+export const MAX_ORDER_QUANTITY = 999;
+
+/** Stock texts that are shown in the "low stock" color. */
+export const LOW_STOCK_LABELS = ["Low stock", "Only a few left"];
 
 export type CartItem = {
   productId: string;

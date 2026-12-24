@@ -1,12 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { RotateCcw } from "lucide-react";
 
-import { useLocalStore } from "@/hooks/useLocalStore";
+import { useAuditLogs } from "@/hooks/useAuditLogs";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
 import {
-  auditLogs,
-  auditLogStore,
   auditLogResults,
   type AuditLog,
   type AuditLogResult,
@@ -32,41 +31,41 @@ const columns: {
 const inputClass =
   "h-10 w-full min-w-0 rounded-lg border border-[#DFE5DD] bg-white px-3 text-[13px] text-[#1C2D22] outline-none focus:border-[#1E5A3B] focus:ring-2 focus:ring-[#1E5A3B]/10";
 
-const unique = (values: string[]) => Array.from(new Set(values)).sort((a, b) => a.localeCompare(b));
+/** The search is sent this long after the last key press, not on every letter. */
+const SEARCH_DELAY_MS = 300;
 
 export default function AuditLogsView() {
-  // Entries recorded by the app first (newest first), then the older demo history.
-  const logs = [...useLocalStore(auditLogStore), ...auditLogs];
-
   const [search, setSearch] = useState("");
+  const [appliedSearch, setAppliedSearch] = useState("");
   const [user, setUser] = useState("All");
   const [event, setEvent] = useState("All");
   const [result, setResult] = useState("All");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => setAppliedSearch(search.trim()), SEARCH_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
   const invalidRange = Boolean(fromDate && toDate && fromDate > toDate);
-  const query = search.trim().toLowerCase();
 
-  const filteredLogs = invalidRange
-    ? []
-    : logs.filter((log) => {
-        const day = log.at?.slice(0, 10);
-        // Entries without a saved date cannot be matched to a date range.
-        const matchesDate = (!fromDate && !toDate) || (day !== undefined && (!fromDate || day >= fromDate) && (!toDate || day <= toDate));
+  // The API filters the whole log (GET /api/audit-logs).
+  const { log, error } = useAuditLogs({
+    search: appliedSearch || undefined,
+    user: user === "All" ? undefined : user,
+    event: event === "All" ? undefined : event,
+    result: auditLogResults.find((item) => item === result),
+    from: (!invalidRange && fromDate) || undefined,
+    to: (!invalidRange && toDate) || undefined,
+  });
 
-        return (
-          matchesDate &&
-          (user === "All" || log.user === user) &&
-          (event === "All" || log.event === event) &&
-          (result === "All" || log.result === result) &&
-          (!query || [log.user, log.event, log.details].join(" ").toLowerCase().includes(query))
-        );
-      });
+  const filteredLogs = invalidRange || error ? [] : (log?.items ?? []);
+  const allEntries = log?.allEntries ?? 0;
 
   const selectFilters = [
-    { label: "User", value: user, set: setUser, options: unique(logs.map((log) => log.user)) },
-    { label: "Event", value: event, set: setEvent, options: unique(logs.map((log) => log.event)) },
+    { label: "User", value: user, set: setUser, options: log?.users ?? [] },
+    { label: "Event", value: event, set: setEvent, options: log?.events ?? [] },
     { label: "Result", value: result, set: setResult, options: auditLogResults },
   ];
 
@@ -75,10 +74,11 @@ export default function AuditLogsView() {
     { label: "To date", value: toDate, set: setToDate },
   ];
 
-  const hasFilters = Boolean(query || fromDate || toDate) || [user, event, result].some((value) => value !== "All");
+  const hasFilters = Boolean(search.trim() || fromDate || toDate) || [user, event, result].some((value) => value !== "All");
 
   function clearFilters() {
     setSearch("");
+    setAppliedSearch("");
     setUser("All");
     setEvent("All");
     setResult("All");
@@ -133,7 +133,7 @@ export default function AuditLogsView() {
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs text-[#718075]">
-            Showing {filteredLogs.length} of {logs.length} entries
+            Showing {filteredLogs.length} of {allEntries} entries
           </p>
           <button
             type="button"
@@ -171,7 +171,13 @@ export default function AuditLogsView() {
                     colSpan={columns.length}
                     className="px-5 py-16 text-center text-sm text-[#718075]"
                   >
-                    {logs.length === 0 ? "No audit logs available." : "No audit logs match the selected filters."}
+                    {error
+                      ? getApiErrorMessage(error)
+                      : !log
+                        ? "Loading audit log..."
+                        : allEntries === 0
+                          ? "No audit logs available."
+                          : "No audit logs match the selected filters."}
                   </td>
                 </tr>
               ) : (

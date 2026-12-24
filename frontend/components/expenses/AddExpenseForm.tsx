@@ -7,20 +7,20 @@ import { Receipt } from "lucide-react";
 
 import PageHeader from "@/components/ui/PageHeader";
 import {
-  expenseStore,
   expenseCategories,
   type ExpenseCategory,
   type ExpensePaymentMethod,
 } from "@/data/expenses/expenses";
 import { todayISO } from "@/data/inventory/ledger";
-import { useAuthSession } from "@/hooks/useAuthSession";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
+import { useCreateExpenseMutation } from "@/redux/services/expensesApi";
 
 const inputClass =
   "h-11 w-full rounded-lg border border-[#DCE4DC] bg-white px-3 text-sm outline-none focus:border-[#1E5A3B]";
 
 export default function AddExpenseForm() {
   const router = useRouter();
-  const { session } = useAuthSession();
+  const [createExpense, { isLoading: isSaving }] = useCreateExpenseMutation();
 
   const [date, setDate] = useState(todayISO());
   const [category, setCategory] = useState<ExpenseCategory>("Transport");
@@ -31,7 +31,8 @@ export default function AddExpenseForm() {
   const [receipt, setReceipt] = useState<File | null>(null);
   const [error, setError] = useState("");
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  /** POST /api/expenses: the API gives the reference and saves the signed-in user as "recorded by". */
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
 
@@ -40,21 +41,21 @@ export default function AddExpenseForm() {
     if (description.trim().length < 3) return setError("Please describe the expense.");
     if (!Number.isFinite(value) || value <= 0) return setError("Enter an amount greater than zero.");
 
-    // Demo save. The receipt file is uploaded to storage once the backend exists.
-    expenseStore.save([
-      {
-        id: crypto.randomUUID(),
+    try {
+      await createExpense({
         date,
         category,
         description: description.trim(),
         amount: value,
         paidVia,
         notes: notes.trim() || undefined,
+        // Only the file name is saved for now. The file is uploaded once file storage is added.
         receiptName: receipt?.name,
-        recordedBy: session?.name,
-      },
-      ...expenseStore.load(),
-    ]);
+      }).unwrap();
+    } catch (saveError) {
+      setError(getApiErrorMessage(saveError));
+      return;
+    }
 
     router.push("/dashboard/expenses");
   }
@@ -114,7 +115,7 @@ export default function AddExpenseForm() {
 
         <div className="flex flex-wrap justify-end gap-3 border-t border-[#E7EAE5] pt-5">
           <Link href="/dashboard/expenses" className="inline-flex h-11 items-center rounded-lg border border-[#DCE2D9] px-6 text-sm font-semibold">Cancel</Link>
-          <button type="submit" className="h-11 rounded-lg bg-[#1E5A3B] px-6 text-sm font-semibold text-white">Save expense</button>
+          <button type="submit" disabled={isSaving} className="h-11 rounded-lg bg-[#1E5A3B] px-6 text-sm font-semibold text-white">Save expense</button>
         </div>
       </form>
     </div>

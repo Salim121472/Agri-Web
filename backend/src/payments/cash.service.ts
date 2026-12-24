@@ -52,10 +52,9 @@ const SALE_METHOD_LABELS: Record<SalePaymentMethod, CashMethodLabel> = {
  *
  * - Money records are not typed twice: they are built from the records that caused them —
  *   sales and refunds (Module 11), customer payments (Module 12), supplier payments
- *   (Module 13), amounts paid on received purchase invoices (Module 9) and refunds of approved
- *   returns (Module 14): to customers (out) and from suppliers (in).
- *   Expenses (Module 15) are added when that module is built.
- * - Reversed payments never moved money, so they are left out.
+ *   (Module 13), amounts paid on received purchase invoices (Module 9), refunds of approved
+ *   returns (Module 14): to customers (out) and from suppliers (in), and expenses (Module 15).
+ * - Reversed payments and expenses never moved money, so they are left out.
  * - Opening cash of a day = cash counted at the last closed day before it (0 before the first).
  *   Expected in till = opening cash + cash in − cash out.
  * - Closing a day saves the count. A difference needs a note. Closed days cannot be changed,
@@ -197,7 +196,7 @@ export class CashService {
     const dateRange = { gte: dateFromIso(from), lte: dateFromIso(to) };
     const { start, end } = localDayRange(from, to);
 
-    const [sales, creditPayments, supplierPayments, purchases, returns] = await Promise.all([
+    const [sales, creditPayments, supplierPayments, purchases, returns, expenses] = await Promise.all([
       // Sales of these days, and sales cancelled on these days (refunds).
       db.sale.findMany({
         where: { OR: [{ saleDate: dateRange }, { status: 'CANCELLED', cancelledAt: { gte: start, lt: end } }] },
@@ -257,6 +256,11 @@ export class CashService {
           items: { select: { value: true } },
         },
       }),
+      // Expenses (Module 15), not reversed.
+      db.expense.findMany({
+        where: { reversedAt: null, expenseDate: dateRange },
+        select: { id: true, reference: true, expenseDate: true, createdAt: true, description: true, amount: true, method: true },
+      }),
     ]);
 
     const rows: CashTransaction[] = [];
@@ -295,6 +299,10 @@ export class CashService {
       const isCustomer = item.type === 'CUSTOMER_RETURN';
       const party = isCustomer ? item.sale?.customerName : item.purchase?.supplier.name;
       rows.push({ id: `ret-${item.id}`, date: localIsoDate(item.completedAt), time: localTime(item.completedAt), reference: item.returnNumber, party: party ?? '', method: METHOD_LABELS[item.refundMethod], amount, type: isCustomer ? 'Refund' : 'Supplier refund', direction: isCustomer ? 'Out' : 'In' });
+    }
+
+    for (const expense of expenses) {
+      rows.push({ id: `exp-${expense.id}`, date: isoFromDate(expense.expenseDate), time: localTime(expense.createdAt), reference: expense.reference, party: expense.description, method: METHOD_LABELS[expense.method], amount: Number(expense.amount), type: 'Expense', direction: 'Out' });
     }
 
     return rows.sort((a, b) => b.date.localeCompare(a.date) || b.time.localeCompare(a.time));

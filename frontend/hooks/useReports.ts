@@ -1,62 +1,31 @@
-import { useMemo } from "react";
+import { useAuthSession } from "@/hooks/useAuthSession";
+import { useGetReportQuery, useGetSalesTrendQuery } from "@/redux/services/reportsApi";
+import type { ReportQuery, ReportTrendPoint } from "@/types/reports";
 
-import { getSaleTotal } from "@/data/sales/sales";
-import { expenseStore } from "@/data/expenses/expenses";
-import { todayISO } from "@/data/inventory/ledger";
-import type { ReportSources } from "@/data/reports/reportDetails";
-import type { TrendPoint } from "@/types/charts";
-import { useLocalStore } from "@/hooks/useLocalStore";
-import { usePurchaseList } from "@/hooks/usePurchaseList";
-import { useSaleList } from "@/hooks/useSaleList";
-import { useReturnList } from "@/hooks/useReturnList";
-import { useCreditEntries } from "@/hooks/useCreditEntries";
-import { useProducts } from "@/hooks/useProducts";
-import { useInventory } from "@/hooks/useInventory";
-import { useSuppliers } from "@/hooks/useSuppliers";
-import { useCustomers } from "@/hooks/useBusinessData";
+/** Same empty list every render while loading, so screens do not re-render for nothing. */
+const NO_POINTS: ReportTrendPoint[] = [];
 
-/** Every record the reports are built from. Updates when any of them changes. */
-export function useReportSources(): ReportSources {
-  const { sales } = useSaleList();
-  const { returns } = useReturnList();
-  const { purchases } = usePurchaseList();
-  const creditEntries = useCreditEntries();
-  const expenses = useLocalStore(expenseStore);
-  const products = useProducts();
-  const inventory = useInventory();
-  const suppliers = useSuppliers();
-  const customers = useCustomers();
+/**
+ * One report (Module 17), calculated by the API from every record: GET /api/reports/:type.
+ * It loads again each time the report opens. While new filters load, the last answer stays on the screen.
+ */
+export function useReport(query: ReportQuery) {
+  const { status, session, can } = useAuthSession();
+  const canLoad = status === "signed-in" && session?.mfaEnabled === true && can("reports.view");
+  const result = useGetReportQuery(query, { skip: !canLoad, refetchOnMountOrArgChange: true });
 
-  return useMemo(
-    () => ({ sales, returns, products, inventory, purchases, suppliers, customers, creditEntries, expenses }),
-    [sales, returns, products, inventory, purchases, suppliers, customers, creditEntries, expenses]
-  );
+  return {
+    // Never show the rows of another report.
+    report: result.data?.type === query.type ? result.data : undefined,
+    error: result.error,
+  };
 }
 
 /** Net sales per day (completed sales − approved customer returns) for the last `days` days, oldest first. */
-export function useSalesTrend(days = 14): TrendPoint[] {
-  const { sales } = useSaleList();
-  const { returns } = useReturnList();
+export function useSalesTrend(days = 14) {
+  const { status, session, can } = useAuthSession();
+  const canLoad = status === "signed-in" && session?.mfaEnabled === true && can("reports.view");
+  const { data } = useGetSalesTrendQuery(days, { skip: !canLoad, refetchOnMountOrArgChange: true });
 
-  return useMemo(() => {
-    const today = todayISO();
-
-    return Array.from({ length: days }, (_, index) => {
-      const date = new Date(`${today}T00:00:00Z`);
-      date.setUTCDate(date.getUTCDate() - (days - 1 - index));
-      const day = date.toISOString().slice(0, 10);
-
-      const sold = sales
-        .filter((sale) => sale.status === "Completed" && sale.date === day)
-        .reduce((total, sale) => total + getSaleTotal(sale), 0);
-      const returned = returns
-        .filter((record) => record.type === "Customer return" && record.status === "Completed" && (record.completedAt ?? record.createdAt) === day)
-        .reduce((total, record) => total + record.value, 0);
-
-      return {
-        day: date.toLocaleDateString("en-GB", { day: "2-digit", month: "short", timeZone: "UTC" }),
-        amount: sold - returned,
-      };
-    });
-  }, [sales, returns, days]);
+  return data ?? NO_POINTS;
 }

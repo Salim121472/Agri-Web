@@ -6,17 +6,18 @@ import { Receipt, Plus } from "lucide-react";
 
 import PageHeader from "@/components/ui/PageHeader";
 import {
-  expenseStore,
   expenseCategories,
   formatExpenseCurrency,
   getMonthlySummary,
 } from "@/data/expenses/expenses";
 import { todayISO } from "@/data/inventory/ledger";
 import { formatDate } from "@/lib/format";
-import { useLocalStore } from "@/hooks/useLocalStore";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
+import { useExpenseList } from "@/hooks/useExpenseList";
 
 export default function ExpensesView() {
-  const expenses = useLocalStore(expenseStore);
+  // Expenses from the API (Module 15).
+  const { expenses, isLoading, error } = useExpenseList();
   const [month, setMonth] = useState(todayISO().slice(0, 7));
   const [category, setCategory] = useState("All");
 
@@ -102,7 +103,7 @@ export default function ExpensesView() {
               </tr>
             ))}
             {rows.length === 0 && (
-              <tr><td colSpan={7} className="py-12 text-center text-sm text-[#718075]">No expenses for this month.</td></tr>
+              <tr><td colSpan={7} className="py-12 text-center text-sm text-[#718075]">{isLoading ? "Loading expenses..." : error ? getApiErrorMessage(error) : "No expenses for this month."}</td></tr>
             )}
           </tbody>
         </table>

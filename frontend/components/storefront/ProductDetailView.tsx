@@ -176,7 +176,7 @@ export default function ProductDetailView({
                 : "bg-[#E7F3EA] text-[#1E5A3B]"
                 }`}
             >
-              {getPublicStockLabel(product.stock, product.lowStockLevel, settings.publicStockDisplay)}
+              {product.stockLabel ?? getPublicStockLabel(product.stock, product.lowStockLevel, settings.publicStockDisplay)}
             </span>
 
             <h1 className="mt-5 text-3xl font-bold tracking-tight sm:text-4xl">

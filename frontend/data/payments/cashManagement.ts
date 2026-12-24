@@ -86,7 +86,7 @@ export function getCashTransactions(source: MoneySources): CashTransaction[] {
   }
 
   for (const expense of source.expenses) {
-    records.push({ id: `exp-${expense.id}`, date: expense.date, time: "", reference: `EXP-${expense.id.slice(0, 6).toUpperCase()}`, party: expense.description, method: expense.paidVia, amount: expense.amount, type: "Expense", direction: "Out" });
+    records.push({ id: `exp-${expense.id}`, date: expense.date, time: "", reference: expense.reference, party: expense.description, method: expense.paidVia, amount: expense.amount, type: "Expense", direction: "Out" });
   }
 
   // Approved returns settled with money: customer refunds go out, supplier refunds come in.

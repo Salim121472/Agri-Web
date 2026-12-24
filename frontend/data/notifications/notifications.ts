@@ -1,5 +1,7 @@
-import { createLocalStore } from "@/lib/localStore";
-
+/*
+ * Notifications & alerts (Module 18). The records come from the API:
+ * see hooks/useNotifications.ts and redux/services/notificationsApi.ts.
+ */
 
 export type NotificationType =
   | "Expiry"
@@ -20,6 +22,7 @@ export type NotificationRecord = {
   type: NotificationType;
   message: string;
   area: NotificationArea;
+  /** Shop's local time, "2026-12-23T08:00:00". */
   createdAt: string;
   readAt: string | null;
   targetUrl?: string;
@@ -37,6 +40,7 @@ export type NotificationPreferences = {
   expiryDays: number;
 };
 
+/** Shown until the saved settings arrive. Same values as the API defaults. */
 export const defaultNotificationPreferences:
   NotificationPreferences = {
     emailEnabled: true,
@@ -47,18 +51,5 @@ export const defaultNotificationPreferences:
     creditReminders: true,
     supplierReminders: true,
     orderAlerts: true,
-    expiryDays: 30,
+    expiryDays: 60,
   };
-
-/** When each alert was marked read, by alert id. Alerts themselves are built live from the data. */
-export const notificationReadStore = createLocalStore<Record<string, string>>(
-  "agribusiness-demo-notification-reads-v2",
-  {},
-  (value) => typeof value === "object" && value !== null && !Array.isArray(value)
-);
-
-export const notificationPreferenceStore = createLocalStore<NotificationPreferences>(
-  "agribusiness-demo-notification-preferences-v2",
-  defaultNotificationPreferences,
-  (value) => typeof value === "object" && value !== null && "expiryDays" in value
-);

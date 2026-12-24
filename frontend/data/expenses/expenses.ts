@@ -1,6 +1,7 @@
-import { createLocalStore } from "@/lib/localStore";
-
-/* Expenses (Module 15). Non-product costs used for net profit and the cash summary. */
+/*
+ * Expenses (Module 15). Non-product costs used for net profit and the cash summary.
+ * The records come from the API: see hooks/useExpenseList.ts and redux/services/expensesApi.ts.
+ */
 
 export type ExpenseCategory =
   | "Transport"
@@ -19,6 +20,8 @@ export type ExpensePaymentMethod = "Cash" | "Bank" | "Card";
 
 export type Expense = {
   id: string;
+  /** e.g. "EXP-0001". Given by the API. */
+  reference: string;
   /** ISO date */
   date: string;
   category: ExpenseCategory;
@@ -26,26 +29,10 @@ export type Expense = {
   amount: number;
   paidVia: ExpensePaymentMethod;
   notes?: string;
-  /** File name of the receipt (uploaded to storage once the backend exists). */
+  /** File name of the receipt (the file itself is saved once file storage is added). */
   receiptName?: string;
   recordedBy?: string;
 };
-
-export const initialExpenses: Expense[] = [
-  { id: "1", date: "2026-10-07", category: "Transport", description: "Delivery fuel", amount: 8500, paidVia: "Cash" },
-  { id: "2", date: "2026-10-05", category: "Utilities", description: "Electricity bill", amount: 32000, paidVia: "Bank" },
-  { id: "3", date: "2026-10-01", category: "Salaries", description: "Staff payroll", amount: 160000, paidVia: "Bank" },
-  { id: "4", date: "2026-10-01", category: "Rent", description: "Shop rent", amount: 70000, paidVia: "Bank" },
-];
-
-/** @deprecated Fixed demo list. Use expenseStore for live data. */
-export const expenses = initialExpenses;
-
-export const expenseStore = createLocalStore<Expense[]>(
-  "agribusiness-demo-expenses-v2",
-  initialExpenses,
-  Array.isArray
-);
 
 export function formatExpenseCurrency(amount: number): string {
   return `Rs. ${amount.toLocaleString("en-PK", { maximumFractionDigits: 2 })}`;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -17,13 +17,12 @@ import DataTable, {
 } from "@/components/ui/DataTable";
 import EmptyState from "@/components/ui/EmptyState";
 
-import {
-  buildDetailedReport,
-  formatReportAmount,
-  type ReportRow,
-} from "@/data/reports/reportDetails";
-import type { ReportType } from "@/data/reports/reports";
-import { useReportSources } from "@/hooks/useReports";
+import { reportDefinitions, type ReportType } from "@/data/reports/reports";
+import { useReport } from "@/hooks/useReports";
+import { getApiErrorMessage } from "@/lib/api/getApiErrorMessage";
+import { formatCurrency } from "@/lib/format";
+import { useExportReportMutation } from "@/redux/services/reportsApi";
+import type { ReportExportRequest, ReportRow } from "@/types/reports";
 
 type Props = {
   reportType: ReportType;
@@ -32,7 +31,8 @@ type Props = {
 const inputClass =
   "h-11 w-full min-w-0 rounded-lg border border-[#DCE2D9] bg-white px-3 text-sm text-[#25382A] outline-none focus:border-[#287B4B] focus:ring-2 focus:ring-[#287B4B]/10 disabled:bg-[#F5F7F5] disabled:text-[#9AA69C]";
 
-const moneyColumns: (keyof ReportRow)[] = ["amount", "cost", "expenses"];
+/** The search is sent this long after the last key press, not on every letter. */
+const SEARCH_DELAY_MS = 300;
 
 function formatDate(date: string) {
   if (!date) return "—";
@@ -46,51 +46,43 @@ function escapeCSV(value: string | number) {
 }
 
 export default function ReportDetailView({ reportType }: Props) {
-  const sources = useReportSources();
-
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const [category, setCategory] = useState("all");
   const [search, setSearch] = useState("");
+  const [appliedSearch, setAppliedSearch] = useState("");
+  const [exportError, setExportError] = useState("");
+  const [exportReport, { isLoading: isExporting }] = useExportReportMutation();
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setAppliedSearch(search.trim()), SEARCH_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [search]);
 
   const invalidDateRange = Boolean(fromDate && toDate && fromDate > toDate);
 
-  // Built from live records. Date filtering happens while building (see dateMode).
-  const report = useMemo(
-    () =>
-      buildDetailedReport(reportType, sources, invalidDateRange ? { from: "", to: "" } : { from: fromDate, to: toDate }),
-    [reportType, sources, fromDate, toDate, invalidDateRange]
-  );
+  // The API filters the rows and calculates the summary cards (GET /api/reports/:type).
+  const filters = {
+    type: reportType,
+    from: (!invalidDateRange && fromDate) || undefined,
+    to: (!invalidDateRange && toDate) || undefined,
+    category: category === "all" ? undefined : category,
+    search: appliedSearch || undefined,
+  };
+  const { report, error } = useReport(filters);
 
-  const dateDisabled = report.dateMode === "none";
+  // Title and description before the report has arrived.
+  const definition = reportDefinitions.find((item) => item.id === reportType);
+  const title = report?.title ?? definition?.title ?? "Report";
 
-  const categories = useMemo(
-    () => Array.from(new Set(report.rows.map((row) => row.category))).sort((a, b) => a.localeCompare(b)),
-    [report]
-  );
+  const dateDisabled = report?.dateMode === "none";
+  const categories = report?.categories ?? [];
+  const filteredRows = invalidDateRange || error ? [] : (report?.rows ?? []);
+  const summary = error
+    ? []
+    : (report?.summary ?? []).map((item) => (invalidDateRange ? { ...item, value: "—" } : item));
 
-  const filteredRows = useMemo(() => {
-    if (invalidDateRange) return [];
-
-    const query = search.trim().toLowerCase();
-
-    return report.rows.filter((row) => {
-      const matchesCategory = category === "all" || row.category === category;
-
-      const matchesSearch =
-        !query ||
-        [row.subject, row.reference, row.category, row.status ?? ""]
-          .join(" ")
-          .toLowerCase()
-          .includes(query);
-
-      return matchesCategory && matchesSearch;
-    });
-  }, [report, category, search, invalidDateRange]);
-
-  const summary = report.summarize(filteredRows);
-
-  const columns: TableColumn<ReportRow>[] = report.columns.map(
+  const columns: TableColumn<ReportRow>[] = (report?.columns ?? []).map(
     (column) => ({
       key: column.key,
       header: column.label,
@@ -98,12 +90,12 @@ export default function ReportDetailView({ reportType }: Props) {
         const value = row[column.key];
 
         if (value === undefined) return "—";
-        if (column.key === "date") return <span className="whitespace-nowrap">{formatDate(String(value))}</span>;
+        if (column.type === "date") return <span className="whitespace-nowrap">{formatDate(String(value))}</span>;
 
-        if (moneyColumns.includes(column.key)) {
+        if (column.type === "money") {
           return (
             <span className={`whitespace-nowrap font-semibold ${Number(value) < 0 ? "text-[#BB3934]" : ""}`}>
-              {formatReportAmount(Number(value))}
+              {formatCurrency(Number(value))}
             </span>
           );
         }
@@ -122,10 +114,39 @@ export default function ReportDetailView({ reportType }: Props) {
     setToDate("");
     setCategory("all");
     setSearch("");
+    setAppliedSearch("");
+  }
+
+  const fileName = `${reportType}-report${fromDate ? `-from-${fromDate}` : ""}${toDate ? `-to-${toDate}` : ""}`;
+
+  /** GET /api/reports/:type/export: Excel is downloaded, the PDF opens in a new tab to print or save. */
+  async function exportFile(format: ReportExportRequest["format"]) {
+    setExportError("");
+    // Opened before waiting for the API, otherwise the browser blocks it as a pop-up.
+    const tab = format === "pdf" ? window.open("", "_blank") : null;
+
+    try {
+      const url = await exportReport({ ...filters, format }).unwrap();
+
+      if (tab) {
+        tab.location.href = url;
+      } else {
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = `${fileName}.${format}`;
+        anchor.click();
+      }
+
+      // Frees the memory once the browser has had time to open or save the file.
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (fileError) {
+      tab?.close();
+      setExportError(getApiErrorMessage(fileError));
+    }
   }
 
   function exportCSV() {
-    if (filteredRows.length === 0) return;
+    if (!report || filteredRows.length === 0) return;
 
     const headings = report.columns.map((column) => column.label);
 
@@ -162,7 +183,7 @@ export default function ReportDetailView({ reportType }: Props) {
     const anchor = document.createElement("a");
 
     anchor.href = url;
-    anchor.download = `${reportType}-report${fromDate ? `-from-${fromDate}` : ""}${toDate ? `-to-${toDate}` : ""}.csv`;
+    anchor.download = `${fileName}.csv`;
 
     document.body.appendChild(anchor);
     anchor.click();
@@ -176,23 +197,25 @@ export default function ReportDetailView({ reportType }: Props) {
     { label: "To Date", value: toDate, set: setToDate },
   ];
 
-  const dateHelp = {
-    row: `Date filter uses: ${report.dateFieldLabel}.`,
-    period: `Totals include only records whose ${report.dateFieldLabel.toLowerCase()} is in the selected period.`,
-    none: "This report is a snapshot of today, so the date filter is not used.",
-  }[report.dateMode];
+  const dateHelp = report
+    ? {
+        row: `Date filter uses: ${report.dateFieldLabel}.`,
+        period: `Totals include only records whose ${report.dateFieldLabel.toLowerCase()} is in the selected period.`,
+        none: "This report is a snapshot of today, so the date filter is not used.",
+      }[report.dateMode]
+    : "Loading report...";
 
   return (
     <div className="space-y-7">
       <PageHeader
         breadcrumbs={[
           { label: "Reports", href: "/dashboard/reports" },
-          { label: report.title },
+          { label: title },
         ]}
         eyebrow="Business Reports"
         icon={ChartColumnIncreasing}
-        title={report.title}
-        description={report.description}
+        title={title}
+        description={report?.description ?? definition?.description ?? ""}
         actions={
           <Link
             href="/dashboard/reports"
@@ -224,7 +247,7 @@ export default function ReportDetailView({ reportType }: Props) {
 
           <label className="space-y-2">
             <span className="block text-xs font-semibold text-[#657568]">
-              {report.categoryLabel}
+              {report?.categoryLabel ?? "Category"}
             </span>
             <select
               value={category}
@@ -262,6 +285,12 @@ export default function ReportDetailView({ reportType }: Props) {
           </p>
         )}
 
+        {exportError && (
+          <p role="alert" className="mt-3 text-sm text-red-600">
+            {exportError}
+          </p>
+        )}
+
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
@@ -285,8 +314,18 @@ export default function ReportDetailView({ reportType }: Props) {
 
             <button
               type="button"
-              disabled={filteredRows.length === 0}
-              onClick={() => window.print()}
+              disabled={filteredRows.length === 0 || isExporting}
+              onClick={() => exportFile("xlsx")}
+              className="inline-flex items-center gap-2 rounded-lg border border-[#1E5A3B] bg-white px-4 py-2.5 text-sm font-semibold text-[#1E5A3B] hover:bg-[#EDF4EE] disabled:opacity-40"
+            >
+              <Download size={16} />
+              Export Excel
+            </button>
+
+            <button
+              type="button"
+              disabled={filteredRows.length === 0 || isExporting}
+              onClick={() => exportFile("pdf")}
               className="inline-flex items-center gap-2 rounded-lg bg-[#1E5A3B] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#16482F] disabled:opacity-40"
             >
               <Printer size={16} />
@@ -323,8 +362,16 @@ export default function ReportDetailView({ reportType }: Props) {
 
         {filteredRows.length === 0 ? (
           <EmptyState
-            title="No report records found"
-            description={report.rows.length === 0 && !fromDate && !toDate ? "There are no records for this report yet." : "No records match the selected filters."}
+            title={error ? "Report could not be loaded" : report ? "No report records found" : "Loading report..."}
+            description={
+              error
+                ? getApiErrorMessage(error)
+                : !report
+                  ? "Calculating from your shop records."
+                  : report.totalRows === 0 && !fromDate && !toDate
+                    ? "There are no records for this report yet."
+                    : "No records match the selected filters."
+            }
             primaryAction={
               <button
                 type="button"
