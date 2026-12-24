@@ -1,13 +1,16 @@
 import { plainToInstance } from 'class-transformer';
 import {
+  IsEmail,
   IsEnum,
   IsInt,
+  IsNotEmpty,
   IsOptional,
   IsString,
   IsUrl,
   Max,
   Min,
   MinLength,
+  ValidateIf,
   validateSync,
 } from 'class-validator';
 
@@ -56,6 +59,33 @@ class EnvironmentVariables {
   @IsInt()
   @Min(0)
   TRUST_PROXY: number = 0;
+
+  // ─── Emails (SMTP) ───────────────────────────────────────────────────────
+  // May be left out while developing: emails are then printed in the console. Required in production.
+
+  /** e.g. smtp.gmail.com */
+  @ValidateIf((env: EnvironmentVariables) => env.NODE_ENV === NodeEnv.Production || Boolean(env.SMTP_HOST))
+  @IsNotEmpty({ message: 'SMTP_HOST is required in production, so emails can be sent' })
+  SMTP_HOST?: string;
+
+  /** 587 (most servers) or 465. */
+  @IsInt()
+  @Min(1)
+  @Max(65535)
+  SMTP_PORT: number = 587;
+
+  @IsOptional()
+  @IsString()
+  SMTP_USER?: string;
+
+  @ValidateIf((env: EnvironmentVariables) => Boolean(env.SMTP_HOST && env.SMTP_USER))
+  @IsNotEmpty({ message: 'SMTP_PASS is required when SMTP_USER is set' })
+  SMTP_PASS?: string;
+
+  /** The sender's address. May be left out when SMTP_USER is an email address. */
+  @ValidateIf((env: EnvironmentVariables) => Boolean(env.MAIL_FROM || (env.SMTP_HOST && !env.SMTP_USER?.includes('@'))))
+  @IsEmail({ require_tld: false }, { message: 'MAIL_FROM must be an email address' })
+  MAIL_FROM?: string;
 }
 
 export function validateEnv(config: Record<string, unknown>) {

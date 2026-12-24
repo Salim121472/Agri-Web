@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import * as argon2 from 'argon2';
 
 import { AUTH } from '../auth/auth.constants';
@@ -103,7 +103,6 @@ export class UsersService {
       },
     });
 
-    await this.sendInvitation(user, owner.name);
     await this.events.log({
       type: 'STAFF_INVITED',
       userId: user.id,
@@ -111,6 +110,7 @@ export class UsersService {
       meta,
       details: { by: owner.id, byName: owner.name, role: dto.role },
     });
+    await this.sendInvitation(user, owner.name);
 
     return this.toStaff(user);
   }
@@ -160,12 +160,6 @@ export class UsersService {
       data: { name: dto.name, email: dto.email, phone: dto.phone || null, role: newRole },
     });
 
-    // Invitation not accepted yet and the email was corrected: the old link stops working
-    // (createToken ends older tokens) and a new one goes to the new address.
-    if (emailChanged && !updated.passwordHash && updated.status === 'ACTIVE') {
-      await this.sendInvitation(updated, owner.name);
-    }
-
     if (newRole !== user.role) {
       // New role = new permissions: end every session so they sign in again with the new access.
       const ended = await this.sessions.revokeAll(id, `Role changed by ${owner.name}`);
@@ -177,6 +171,12 @@ export class UsersService {
       });
     } else {
       await this.events.log({ type: 'STAFF_UPDATED', userId: id, meta, details: { by: owner.id, byName: owner.name } });
+    }
+
+    // Invitation not accepted yet and the email was corrected: the old link stops working
+    // (createToken ends older tokens) and a new one goes to the new address.
+    if (emailChanged && !updated.passwordHash && updated.status === 'ACTIVE') {
+      await this.sendInvitation(updated, owner.name);
     }
 
     return this.toStaff(updated);
@@ -235,11 +235,18 @@ export class UsersService {
 
   private async sendInvitation(user: User, ownerName: string) {
     const token = await this.auth.createToken(user.id, 'INVITATION', AUTH.inviteHours * 3_600_000);
-    await this.mail.send({
-      to: user.email,
-      subject: `You're invited to ${this.mail.appName()}`,
-      text: `Hi ${user.name},\n\n${ownerName} invited you to ${this.mail.appName()} as ${roleLabels[user.role]}.\n\nOpen this link to choose your password (valid for ${AUTH.inviteHours} hours):\n${this.mail.frontendLink(`/accept-invite?token=${token}`)}\n\nAfter that, sign in and set up MFA with an authenticator app.`,
-    });
+    try {
+      await this.mail.send({
+        to: user.email,
+        subject: `You're invited to ${this.mail.appName()}`,
+        text: `Hi ${user.name},\n\n${ownerName} invited you to ${this.mail.appName()} as ${roleLabels[user.role]}.\n\nOpen this link to choose your password (valid for ${AUTH.inviteHours} hours):\n${this.mail.frontendLink(`/accept-invite?token=${token}`)}\n\nAfter that, sign in and set up MFA with an authenticator app.`,
+      });
+    } catch {
+      // The staff member is saved, so inviting them again would only say "already exists".
+      throw new ServiceUnavailableException(
+        'The staff member is saved, but the invitation email could not be sent. Check the email settings, then use "Resend invitation".',
+      );
+    }
   }
 
   /** One readable line per event for "Activity History". */

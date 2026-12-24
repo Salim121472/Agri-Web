@@ -30,6 +30,38 @@ export type RecoveryCodesResponse = {
   recoveryCodes: string[];
 };
 
+/** GET /auth/me — the signed-in person's own account. */
+export type AccountProfile = {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  mfaEnabled: boolean;
+  /** Recovery codes that were not used yet. */
+  recoveryCodesLeft: number;
+  lastLoginAt: string | null;
+};
+
+/** GET /auth/sessions — one device where this account is signed in. */
+export type DeviceSession = {
+  id: string;
+  /** Browser and system as the browser describes itself (see lib/deviceName.ts). */
+  userAgent: string | null;
+  ipAddress: string | null;
+  rememberDevice: boolean;
+  createdAt: string;
+  lastUsedAt: string;
+  expiresAt: string;
+  /** The device this page is open on. */
+  current: boolean;
+};
+
+/** POST /auth/change-password */
+export type ChangePasswordRequest = {
+  currentPassword: string;
+  newPassword: string;
+};
+
 /** The actions a backend must provide. */
 export type AuthProvider = {
   /** Checks the credentials and starts a session. Never reveals whether the email exists. */

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import {
-  Menu, ChevronDown, Store, Bell, LogOut, Settings,
+  Menu, ChevronDown, Store, Bell, LogOut, Settings, ShieldCheck,
 } from "lucide-react";
 
 import { getInitials } from "@/data/auth/auth";
@@ -15,6 +15,7 @@ type HeaderProps = {
 
 const userMenuLinks = [
   { label: "Business settings", href: "/dashboard/settings", icon: Settings },
+  { label: "Account security", href: "/dashboard?view=security", icon: ShieldCheck },
   { label: "Sign out", href: "/dashboard?view=sign-out", icon: LogOut },
 ];
 

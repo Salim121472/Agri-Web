@@ -252,7 +252,7 @@ export class AuthService {
 
     if (user && user.status === 'ACTIVE') {
       const token = await this.createToken(user.id, 'PASSWORD_RESET', AUTH.resetPasswordMinutes * 60_000);
-      await this.mail.send({
+      this.mail.sendInBackground({
         to: user.email,
         subject: `Reset your ${this.mail.appName()} password`,
         text: `Hi ${user.name},\n\nOpen this link to choose a new password (valid for ${AUTH.resetPasswordMinutes} minutes):\n${this.mail.frontendLink(`/reset-password?token=${token}`)}\n\nIf you did not ask for this, you can ignore this email.`,
@@ -343,7 +343,7 @@ export class AuthService {
 
   private async sendVerificationEmail(user: User) {
     const token = await this.createToken(user.id, 'EMAIL_VERIFICATION', AUTH.verifyEmailHours * 3_600_000);
-    await this.mail.send({
+    this.mail.sendInBackground({
       to: user.email,
       subject: `Verify your ${this.mail.appName()} email`,
       text: `Hi ${user.name},\n\nOpen this link to verify your email (valid for ${AUTH.verifyEmailHours} hours):\n${this.mail.frontendLink(`/verify-email?token=${token}`)}`,

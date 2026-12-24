@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 
+import AccountSecurityView from "@/components/account/AccountSecurityView";
 import Can from "@/components/auth/Can";
 import SignOutConfirmation from "@/components/auth/SignOutConfirmation";
 import {
@@ -24,6 +25,9 @@ type DashboardPageProps = {
 
 export default async function DashboardPage({ searchParams }: DashboardPageProps) {
   const { view } = await searchParams;
+
+  // Every signed-in role may open their own account security page.
+  if (view === "security") return <AccountSecurityView />;
 
   return (
     <div className="space-y-8">
